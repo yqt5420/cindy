@@ -2,6 +2,74 @@ import { OptionRow, PillAction, IconAction } from './Controls';
 import { PiTreeNode, PiTreeSnapshot, RewindImpact, SessionUsage, SnoozeChoice, SnoozePresets, TaskActions, UsageLine, CostLine, ResetOffer, snoozePresets } from '../services/taskActions';
 import { pasteboard } from '@kit.BasicServicesKit';
 
+export interface QuestionNavItem {
+  id: string;
+  index: number;
+  text: string;
+  stamp: string;
+}
+
+@Component
+export struct TaskQuestionsPanel {
+  @StorageProp('uiTypeScale') private uiScale: number = 1;
+  @Prop items: QuestionNavItem[] = [];
+  onJump: (id: string) => void = () => {};
+
+  build() {
+    Column({ space: 8 }) {
+      Row() {
+        Text(`共 ${this.items.length} 条提问`)
+          .fontSize(13 * this.uiScale)
+          .fontColor($r('app.color.muted'))
+      }.width('100%').padding({ left: 16, right: 16, top: 2, bottom: 4 })
+
+      if (!this.items.length) {
+        Text($r('app.string.session_empty'))
+          .fontSize(14 * this.uiScale)
+          .fontColor($r('app.color.muted'))
+          .padding(24)
+      } else {
+        List({ space: 8 }) {
+          ForEach(this.items, (item: QuestionNavItem) => {
+            ListItem() {
+              Row({ space: 10 }) {
+                Text(`${item.index}`)
+                  .fontSize(12.5 * this.uiScale)
+                  .fontWeight(600)
+                  .fontColor('#6E6E6A')
+                  .width(26)
+                  .textAlign(TextAlign.Center)
+                Column({ space: 4 }) {
+                  Text(item.text)
+                    .fontSize(14.5 * this.uiScale)
+                    .lineHeight(20 * this.uiScale)
+                    .fontColor('#0F0F0F')
+                    .maxLines(3)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  if (item.stamp) {
+                    Text(item.stamp)
+                      .fontSize(12 * this.uiScale)
+                      .fontColor('#8A8A84')
+                  }
+                }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+              }
+              .width('100%')
+              .padding({ left: 12, right: 14, top: 12, bottom: 12 })
+              .backgroundColor('#FFFFFC')
+              .borderRadius(14)
+              .border({ width: 0.5, color: '#E6E6DF' })
+              .onClick(() => { this.onJump(item.id); })
+            }
+          }, (item: QuestionNavItem) => item.id + ':' + item.index)
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .padding({ left: 16, right: 16, bottom: 16 })
+      }
+    }.width('100%').layoutWeight(1)
+  }
+}
+
 interface FlattenedTreeNode {
   node: PiTreeNode;
   depth: number;
@@ -205,7 +273,15 @@ export struct TaskInfoPanel {
   @Prop canOpenFiles: boolean = false;
   @Prop extraDirs: string[] = [];
   @Prop canEditExtraDirs: boolean = false;
+  @Prop isPi: boolean = false;
+  @Prop canCompact: boolean = false;
+  @Prop snoozed: boolean = false;
   openFiles: () => void = () => {};
+  openPrs: () => void = () => {};
+  openPlugins: () => void = () => {};
+  openSnooze: () => void = () => {};
+  openBranches: () => void = () => {};
+  onCompact: () => void = () => {};
   @State private usage?: SessionUsage = undefined;
   @State private offer?: ResetOffer = undefined;
   @State private loading: boolean = false;
@@ -275,7 +351,7 @@ export struct TaskInfoPanel {
     Row({ space: 8 }) {
       Text(label).fontSize(14 * this.uiScale).fontColor($r('app.color.muted'))
       Text(value).fontSize(14 * this.uiScale).fontColor($r('app.color.ink')).layoutWeight(1)
-        .textAlign(TextAlign.End).copyOption(CopyOptions.InApp)
+        .textAlign(TextAlign.End).copyOption(CopyOptions.LocalDevice)
     }.width('100%').padding({ top: 6, bottom: 6 })
   }
 
@@ -326,12 +402,29 @@ export struct TaskInfoPanel {
         if (this.engine) { this.pairRow($r('app.string.engine'), this.engine) }
         if (this.model) { this.pairRow($r('app.string.model'), this.model) }
         if (this.permission) { this.pairRow($r('app.string.permission_mode'), this.permission) }
+        Divider().strokeWidth('1px').color($r('app.color.line'))
+        Column() {
+          OptionRow({ label: $r('app.string.pr_manage'), value: '', grouped: true, control: 'info-pr-links', action: this.openPrs })
+          Divider().strokeWidth('1px').color($r('app.color.line')).margin({ left: 16, right: 16 })
+          OptionRow({ label: $r('app.string.manage_plugins'), value: '', grouped: true, control: 'info-plugins', action: this.openPlugins })
+          Divider().strokeWidth('1px').color($r('app.color.line')).margin({ left: 16, right: 16 })
+          OptionRow({ label: this.snoozed ? $r('app.string.snooze_clear') : $r('app.string.snooze_task'), value: '', grouped: true, control: 'info-snooze', action: this.openSnooze })
+          if (this.canCompact) {
+            Divider().strokeWidth('1px').color($r('app.color.line')).margin({ left: 16, right: 16 })
+            OptionRow({ label: $r('app.string.session_compact'), value: '', grouped: true, control: 'info-compact', action: this.onCompact })
+          }
+          if (this.isPi) {
+            Divider().strokeWidth('1px').color($r('app.color.line')).margin({ left: 16, right: 16 })
+            OptionRow({ label: $r('app.string.session_branches'), value: '', grouped: true, control: 'info-tree', action: this.openBranches })
+          }
+        }.width('100%').backgroundColor($r('app.color.panel')).borderRadius(14)
+          .border({ width: 0.5, color: $r('app.color.line') }).clip(true)
         if (this.canEditExtraDirs || this.dirs.length) {
           Divider().strokeWidth('1px').color($r('app.color.line'))
           Text($r('app.string.session_extra_dirs')).fontSize(14 * this.uiScale).fontWeight(FontWeight.Medium).fontColor($r('app.color.muted')).width('100%')
           ForEach(this.dirs, (dir: string) => {
             Row({ space: 8 }) {
-              Text(dir).fontSize(13 * this.uiScale).fontColor($r('app.color.ink')).layoutWeight(1).copyOption(CopyOptions.InApp)
+              Text(dir).fontSize(13 * this.uiScale).fontColor($r('app.color.ink')).layoutWeight(1).copyOption(CopyOptions.LocalDevice)
               if (this.canEditExtraDirs) {
                 IconAction({ icon: $r('sys.symbol.xmark'), label: $r('app.string.remove_file', dir), available: !this.busy,
                   controlId: 'extra-dir-remove-' + dir,
@@ -381,7 +474,7 @@ export struct RewindPreviewPanel {
           Column({ space: 4 }) {
             ForEach(this.impact.files, (file: string) => {
               Text(file).fontSize(13 * this.uiScale).fontFamily('monospace').fontColor($r('app.color.muted'))
-                .width('100%').copyOption(CopyOptions.InApp)
+                .width('100%').copyOption(CopyOptions.LocalDevice)
             }, (file: string) => file)
           }.width('100%')
         }.constraintSize({ maxHeight: 240 }).width('100%')

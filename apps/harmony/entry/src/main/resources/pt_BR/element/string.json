@@ -1337,6 +1337,14 @@
       "value": "O computador precisa de permissão para gravar o tela"
     },
     {
+      "name": "task_desktop_lock_screen_required",
+      "value": "O Windows está bloqueado e o controle da tela de bloqueio está indisponível. Desbloqueie o PC e verifique essa opção no Cindy. Se reiniciou ou atualizou o Cindy, autorize novamente."
+    },
+    {
+      "name": "task_desktop_frame_timeout",
+      "value": "O tempo de espera pela imagem se esgotou. Conecte-se novamente."
+    },
+    {
       "name": "task_desktop_busy",
       "value": "Outro dispositivo está a ver este computador"
     },
@@ -3863,6 +3871,18 @@
     {
       "name": "off",
       "value": "Desativado"
+    },
+    {
+      "name": "settings_chat_snow",
+      "value": "Neve nas conversas"
+    },
+    {
+      "name": "settings_chat_snow_save_failed",
+      "value": "Não foi possível salvar a configuração de neve. Tente novamente."
+    },
+    {
+      "name": "winter_cat_label",
+      "value": "Gato preto"
     }
   ]
 }

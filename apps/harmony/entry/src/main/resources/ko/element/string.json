@@ -1337,6 +1337,14 @@
       "value": "컴퓨터에서 화면 녹화 권한이 필요합니다"
     },
     {
+      "name": "task_desktop_lock_screen_required",
+      "value": "Windows가 잠겨 있고 잠금 화면 제어를 사용할 수 없습니다. PC에서 잠금을 해제하고 Cindy의 잠금 화면 제어 설정을 확인하세요. Cindy를 다시 시작하거나 업데이트했다면 다시 승인하세요."
+    },
+    {
+      "name": "task_desktop_frame_timeout",
+      "value": "화면 수신 시간이 초과되었습니다. 다시 연결하세요."
+    },
+    {
       "name": "task_desktop_busy",
       "value": "다른 기기에서 이 컴퓨터를 보고 있습니다"
     },
@@ -3863,6 +3871,18 @@
     {
       "name": "off",
       "value": "꺼짐"
+    },
+    {
+      "name": "settings_chat_snow",
+      "value": "채팅에 눈 내리기"
+    },
+    {
+      "name": "settings_chat_snow_save_failed",
+      "value": "눈 내리기 설정을 저장하지 못했습니다. 다시 시도해 주세요."
+    },
+    {
+      "name": "winter_cat_label",
+      "value": "검은 고양이"
     }
   ]
 }

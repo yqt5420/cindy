@@ -9,6 +9,7 @@ import { common } from '@kit.AbilityKit';
 import { filePreview } from '@kit.PreviewKit';
 import { MediaInfo, PreviewAsset } from './workspace';
 import { stageFilePreview, downloadFilePreview } from './nativeMedia';
+import { isBinaryBytes } from './taskTools';
 
 export async function originalAsset(context: common.UIAbilityContext, file: MediaInfo, source: string,
   cancel: (abort: () => void) => void): Promise<PreviewAsset> {
@@ -21,11 +22,25 @@ export async function originalAsset(context: common.UIAbilityContext, file: Medi
 }
 
 export async function shortText(asset: PreviewAsset): Promise<string> {
+  const maxBytes = 256 * 1024;
   const stream = await fs.open(asset.url, fs.OpenMode.READ_ONLY);
   try {
-    const bytes = new ArrayBuffer(64 * 1024);
-    const length = await fs.read(stream.fd, bytes);
-    return util.TextDecoder.create('utf-8').decodeToString(new Uint8Array(bytes, 0, length));
+    const stat = await fs.stat(stream.fd);
+    const total = Math.max(0, Number(stat?.size) || 0);
+    const limit = total > 0 ? Math.min(total, maxBytes) : maxBytes;
+    const result = new Uint8Array(limit);
+    let offset = 0;
+    while (offset < limit) {
+      const chunk = new ArrayBuffer(Math.min(limit - offset, 64 * 1024));
+      const received = await fs.read(stream.fd, chunk, { offset, length: chunk.byteLength });
+      if (!received || received <= 0) break;
+      result.set(new Uint8Array(chunk, 0, received), offset);
+      offset += received;
+    }
+    const slice = result.subarray(0, offset);
+    if (isBinaryBytes(slice)) throw new Error('BINARY_FILE');
+    const text = util.TextDecoder.create('utf-8').decodeToString(slice);
+    return total > maxBytes ? text + '\n\n…' : text;
   } finally { await fs.close(stream); }
 }
 

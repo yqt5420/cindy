@@ -1,17 +1,20 @@
 {
   "color": [
     { "name": "group_mention_text", "value": "#93C5FD" },
+    { "name": "group_mention_self_bg", "value": "#3463B1" },
+    { "name": "group_mention_self_fg", "value": "#FFFFFF" },
+    { "name": "group_mention_all_bg", "value": "#3893C5FD" },
     {
       "name": "splash",
       "value": "#000000"
     },
     {
       "name": "canvas",
-      "value": "#121212"
+      "value": "#0E0E0E"
     },
     {
       "name": "panel",
-      "value": "#1E1E1E"
+      "value": "#1B1B1B"
     },
     {
       "name": "chip",
@@ -20,6 +23,30 @@
     {
       "name": "chat_code_surface",
       "value": "#1A1A1A"
+    },
+    {
+      "name": "syntax_keyword",
+      "value": "#FF7B72"
+    },
+    {
+      "name": "syntax_string",
+      "value": "#A5D6FF"
+    },
+    {
+      "name": "syntax_comment",
+      "value": "#8B949E"
+    },
+    {
+      "name": "syntax_number",
+      "value": "#79C0FF"
+    },
+    {
+      "name": "syntax_function",
+      "value": "#D2A8FF"
+    },
+    {
+      "name": "syntax_property",
+      "value": "#79C0FF"
     },
     {
       "name": "ink",
@@ -168,6 +195,21 @@
     {
       "name": "buddy_external_surface",
       "value": "#2493C5FD"
-    }
+    },
+    { "name": "glass_surface", "value": "#8C262626" },
+    { "name": "glass_surface_strong", "value": "#A8222222" },
+    { "name": "glass_header_tint", "value": "#A60E0E0E" },
+    { "name": "glass_rim", "value": "#38FFFFFF" },
+    { "name": "glass_rim_soft", "value": "#1FFFFFFF" },
+    { "name": "glass_inner_chip", "value": "#1FFFFFFF" },
+    { "name": "glass_shadow", "value": "#59000000" },
+    { "name": "glass_edge_top_fade", "value": "#E00E0E0E" },
+    { "name": "glass_edge_bottom_fade", "value": "#E60E0E0E" },
+    { "name": "glass_edge_fade_clear", "value": "#000E0E0E" },
+    { "name": "glass_thinking_bg", "value": "#B8211711" },
+    { "name": "glass_thinking_rim", "value": "#66EA6B17" },
+    { "name": "glass_thinking_shadow", "value": "#38EA6B17" },
+    { "name": "user_bubble_surface", "value": "#1D1D1C" },
+    { "name": "user_bubble_rim", "value": "#1AFFFFFF" }
   ]
 }

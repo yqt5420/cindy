@@ -1337,6 +1337,14 @@
       "value": "L’autorisation de capture d’écran est requise sur l’ordinateur"
     },
     {
+      "name": "task_desktop_lock_screen_required",
+      "value": "Windows est verrouillé. Le contrôle de l’écran de verrouillage est indisponible. Déverrouillez le PC et vérifiez ce réglage dans Cindy. Après un redémarrage ou une mise à jour de Cindy, renouvelez l’autorisation."
+    },
+    {
+      "name": "task_desktop_frame_timeout",
+      "value": "Délai d’attente de l’image dépassé. Reconnectez-vous."
+    },
+    {
       "name": "task_desktop_busy",
       "value": "Un autre appareil consulte cet ordinateur"
     },
@@ -3863,6 +3871,18 @@
     {
       "name": "off",
       "value": "Désactivé"
+    },
+    {
+      "name": "settings_chat_snow",
+      "value": "Neige dans les conversations"
+    },
+    {
+      "name": "settings_chat_snow_save_failed",
+      "value": "Impossible d’enregistrer le réglage de neige. Réessayez."
+    },
+    {
+      "name": "winter_cat_label",
+      "value": "Chat noir"
     }
   ]
 }

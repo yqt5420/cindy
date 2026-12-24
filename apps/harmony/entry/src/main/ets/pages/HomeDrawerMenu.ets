@@ -1,8 +1,9 @@
-import { accessibility } from '@kit.AccessibilityKit';
-import { deviceInfo } from '@kit.BasicServicesKit';
 import { AccountAvatar } from './AccountSwitcher';
 import { CONNECTION_NOTICE_DELAY_MS, homeAvatarNotice } from '../services/homeConnection';
+import { MOTION_FAST_MS, isMotionReduced, motionParam } from './Motion';
 import { DrawerDay, DrawerPlan, DrawerReads, DrawerUsage, managementText } from '../services/homeManagement';
+import { ModelBrandIcon } from './ModelBrandIcon';
+import { QuotaTubeCapsule } from './UsageDashboardView';
 
 @Component
 export struct HomeConnectionAvatar {
@@ -46,7 +47,7 @@ export struct HomeConnectionAvatar {
   }
 
   private reducedMotion(): boolean {
-    return deviceInfo.sdkApiVersion >= 23 && accessibility.isAnimationReduceEnabledSync();
+    return isMotionReduced();
   }
 
   private displayedConnection(): string {
@@ -134,6 +135,10 @@ export struct HomeConnectionAvatar {
     }
   }
 
+  private isDisconnected(): boolean {
+    return this.connection !== 'connected';
+  }
+
   build() {
     Stack() {
       if (this.displayedConnection() === 'waiting' || this.displayedConnection() === 'connecting') {
@@ -164,12 +169,16 @@ export struct HomeConnectionAvatar {
         image: this.image,
         diameter: this.displayedConnection() === 'waiting' || this.displayedConnection() === 'connecting' ? this.diameter - 4 : this.diameter,
         monochrome: this.displayedConnection() !== 'connected',
+        surface: $r('app.color.panel'),
+        boldInitial: true,
       })
     }
       .width(this.diameter)
       .height(this.diameter)
       .borderRadius(this.diameter / 2)
       .scale({ x: this.avatarScale, y: this.avatarScale })
+      .opacity(this.displayedConnection() === 'offline' ? 0.68 : 1)
+      .animation(motionParam(MOTION_FAST_MS))
       .accessibilityLevel('no-hide-descendants')
   }
 }
@@ -196,15 +205,25 @@ struct DrawerUsageCard {
     }
   }
   @Builder plan(source: DrawerPlan) {
-    Column({space:3}) {
-      Text(source.value).fontSize(12*this.uiScale).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink')).maxLines(1)
-      Stack({alignContent:Alignment.Bottom}) {
-        Column().width('100%').height(source.fill * 42).backgroundColor(source.level === 'error' ? $r('app.color.danger') :
-          source.level === 'warn' ? $r('app.color.tag_orange') : $r('app.color.tag_teal'))
-      }.width(22).height(46).backgroundColor($r('app.color.chip')).border({width:1,color:$r('app.color.line'),radius:6}).clip(true)
-      Text(source.name).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis}).fontSize(11*this.uiScale).fontColor($r('app.color.ink'))
-      if (source.when) { Text(source.when).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis}).fontSize(10*this.uiScale).fontColor($r('app.color.muted')) }
-    }.layoutWeight(1).opacity(source.stale || this.data.stale ? 0.7 : 1).accessibilityGroup(true)
+    Column({space:4}) {
+      Row({space:1}) {
+        Text(source.rawValue || source.value).fontSize(15*this.uiScale).fontWeight(600).fontColor($r('app.color.ink')).maxLines(1)
+        if (source.unit) { Text(source.unit).fontSize(10*this.uiScale).fontColor($r('app.color.muted')).margin({bottom:1}) }
+      }.alignItems(VerticalAlign.Bottom)
+      QuotaTubeCapsule({
+        fill: source.fill,
+        level: source.level,
+        compact: true,
+        panelMode: true,
+        stale: source.stale || !!this.data.stale,
+        emphasized: !!source.emphasized,
+      })
+      Column({space:1}) {
+        if (source.brand) { ModelBrandIcon({ brand: source.brand, control: 'drawer-plan-' + source.id, glyphSize: 13 }) }
+        Text(source.name).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis}).fontSize(11*this.uiScale).fontColor($r('app.color.muted'))
+        if (source.when) { Text(source.when).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis}).fontSize(11*this.uiScale).fontWeight(FontWeight.Medium).fontColor($r('app.color.muted')) }
+      }.alignItems(HorizontalAlign.Center).width('100%')
+    }.layoutWeight(1).alignItems(HorizontalAlign.Center).opacity(source.stale || this.data.stale ? 0.65 : 1).accessibilityGroup(true)
   }
   @Builder history() {
     Row({space:1}) {
@@ -238,10 +257,13 @@ struct DrawerUsageCard {
               .width('100%').id('drawer-usage-plans')
           }
           if (this.data.tokens) {
+            if ((this.data.plans?.length || 0) > 0) {
+              Divider().color($r('app.color.line')).strokeWidth(0.5)
+            }
             Row({space:6}) {
               Text((this.data.day || this.label('today'))+' · '+this.label('tokenUnit')).fontSize(12*this.uiScale).fontColor($r('app.color.muted')).layoutWeight(1)
               Text(this.data.local ? managementText(this.locale,'localScope',{name:this.data.name || ''}) : this.label('allScope'))
-                .constraintSize({maxWidth:'48%'}).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis}).fontSize(11*this.uiScale).fontColor($r('app.color.muted'))
+                .constraintSize({maxWidth:'52%'}).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis}).fontSize(11*this.uiScale).fontColor($r('app.color.muted'))
             }.width('100%')
             Row({space:10}) {
               Text(this.data.tokens).fontSize(22*this.uiScale).fontWeight(600).fontColor($r('app.color.ink'))
@@ -249,8 +271,8 @@ struct DrawerUsageCard {
             }.id('drawer-usage-tokens').width('100%')
           }
         }
-      }.width('100%').alignItems(HorizontalAlign.Start).padding(12)
-    }.width('100%').padding(0).backgroundColor($r('app.color.canvas')).border({width:'1px', color:$r('app.color.line'),radius:12})
+      }.width('100%').alignItems(HorizontalAlign.Start).padding(14)
+    }.width('100%').padding(0).backgroundColor($r('app.color.panel')).border({width:0.5, color:$r('app.color.line'),radius:14})
       .id('drawer-usage').onClick(this.open)
   }
 }
@@ -361,7 +383,7 @@ export struct HomeDrawerMenu {
         Column() { DrawerUsageCard({data:this.usage,locale:this.locale,open:()=>this.choose('drawer-usage',this.usage.host)}) }
           .width('100%').padding(16)
       }.width('100%').constraintSize({minHeight:this.viewport}).justifyContent(FlexAlign.SpaceBetween)
-    }.id('drawer-scroll').width('100%').height('100%').scrollBar(BarState.Off).align(Alignment.Top)
+    }.id('drawer-scroll').width('100%').height('100%').scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring).align(Alignment.Top)
       .onAreaChange((_old: Area, area: Area) => { this.viewport = Number(area.height); })
   }
 }

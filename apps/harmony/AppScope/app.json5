@@ -1,9 +1,9 @@
 {
   "app": {
-    "bundleName": "com.xd.cindycn",
+    "bundleName": "com.yqt5420.cindycn",
     "vendor": "Cindy",
-    "versionCode": 1,
-    "versionName": "0.1.0",
+    "versionCode": 22800,
+    "versionName": "0.2.28",
     "icon": "$media:launcher",
     "label": "$string:app_name",
     "configuration": "$profile:configuration"

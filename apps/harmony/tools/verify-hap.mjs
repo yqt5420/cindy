@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { legalFiles } from './distribution-files.mjs';
 
 const hap = process.argv[2];
@@ -8,12 +9,21 @@ if (!hap) throw new Error('Usage: node tools/verify-hap.mjs path/to/entry.hap');
 const root = new URL('../../../', import.meta.url);
 const raw = new URL('apps/harmony/entry/src/main/resources/rawfile/', root);
 const files = Object.entries(legalFiles).map(([name, source]) => [`legal/${name}`, new URL(source, root)]);
-for (const name of ['answer-math.generated.html', 'answer-diagram.generated.html', 'answer-drawio.generated.html', 'desktop-stream.html']) {
+const gzRenderers = ['answer-math.generated.html.gz', 'answer-diagram.generated.html.gz', 'answer-drawio.generated.html.gz'];
+for (const name of [...gzRenderers, 'desktop-stream.html']) {
   files.push([name, new URL(name, raw)]);
 }
 for (const [name, source] of files) {
   const bytes = execFileSync('unzip', ['-p', hap, `resources/rawfile/${name}`], { maxBuffer: 32 * 1024 * 1024 });
   assert.ok(bytes.equals(readFileSync(source)), `Unexpected contents of ${name}`);
+  if (name.endsWith('.gz')) {
+    const html = gunzipSync(bytes).toString('utf8');
+    assert.ok(html.includes('window.paint='), `Decompressed ${name} missing paint entrypoint`);
+  }
+}
+const listing = execFileSync('unzip', ['-Z1', hap], { encoding: 'utf8' });
+for (const legacy of ['answer-math.generated.html', 'answer-diagram.generated.html', 'answer-drawio.generated.html']) {
+  assert.ok(!listing.split(/\r?\n/).includes(`resources/rawfile/${legacy}`), `Stale uncompressed ${legacy} must not be packaged`);
 }
 const manifest = JSON.parse(execFileSync('unzip', ['-p', hap, 'module.json'], { encoding: 'utf8' }));
 const entry = manifest.module.abilities.find(ability => ability.name === 'EntryAbility');

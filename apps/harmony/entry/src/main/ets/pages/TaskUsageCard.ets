@@ -1,6 +1,5 @@
 import { SessionUsage, UsageLine } from '../services/taskActions';
 import { PickerBrand } from '../services/modelBrand';
-import { ModelBrandIcon } from './ModelBrandIcon';
 
 export function usageLabel(key: string): ResourceStr {
   if (key === 'balance') return $r('app.string.account_balance');
@@ -14,13 +13,31 @@ export function usageLabel(key: string): ResourceStr {
 export struct TaskUsageCard {
   @StorageProp('uiTypeScale') private uiScale: number = 1;
   @Prop title: string = '';
+  @Prop providerName: string = '';
   @Prop brand?: PickerBrand = undefined;
   @Prop usage?: SessionUsage = undefined;
+  @Prop loading: boolean = false;
   onOpen: () => void = () => {};
 
-  private context(): string {
+  private headingText(): string {
+    const parts: string[] = [];
+    if (this.title) parts.push(this.title);
+    const provider = this.usage?.provider || this.providerName;
+    if (provider && provider !== this.title) parts.push(provider);
+    if (this.usage?.plan && !this.usage.accountOnly) parts.push(this.usage.plan);
+    return parts.join(' · ');
+  }
+
+  private contextValue(): string {
     const full = this.usage?.context || '';
-    return full.split(' · ').find((part: string) => part.endsWith('%')) || full;
+    if (!full) return this.loading ? '读取中…' : '暂未获取';
+    const pct = full.split(' · ').find((part: string) => part.endsWith('%'));
+    return pct || full;
+  }
+
+  private costValue(): string {
+    if (this.usage?.cost) return this.usage.cost;
+    return this.loading ? '读取中…' : '暂无任务用量';
   }
 
   private quotaValue(line: UsageLine): ResourceStr {
@@ -29,43 +46,72 @@ export struct TaskUsageCard {
   }
 
   @Builder
-  metric(label: Resource, value: string) {
-    Column({ space: 2 }) {
-      Text(label).fontColor($r('app.color.muted')).fontSize(12 * this.uiScale)
-      Text(value).fontColor($r('app.color.ink')).fontWeight(FontWeight.Medium).fontSize(15 * this.uiScale).maxLines(2)
+  metric(label: ResourceStr, value: string) {
+    Column({ space: 4 }) {
+      Text(label)
+        .fontColor('#7A7A76')
+        .fontSize(12.5 * this.uiScale)
+        .maxLines(1)
+      Text(value)
+        .fontColor('#0F0F0F')
+        .fontWeight(500)
+        .fontSize(14 * this.uiScale)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
     }.alignItems(HorizontalAlign.Start).layoutWeight(1)
   }
 
   build() {
-    Button({ type: ButtonType.Normal }) {
-      Column({ space: 8 }) {
-        Row({ space: 6 }) {
-          if (this.brand) { ModelBrandIcon({ brand: this.brand, glyphSize: 18, control: 'session-usage' }) }
-          Text(this.title || $r('app.string.session_usage')).layoutWeight(1).fontSize(16 * this.uiScale)
-            .fontWeight(FontWeight.Medium).fontColor($r('app.color.ink')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([$r('app.color.muted')])
+    Row({ space: 10 }) {
+      Column({ space: 10 }) {
+        if (this.headingText()) {
+          Text(this.headingText())
+            .fontColor('#7A7A76')
+            .fontSize(13 * this.uiScale)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+        }
+
+        if (this.usage && this.usage.limits.length > 0) {
+          Column({ space: 8 }) {
+            ForEach(this.usage.limits, (line: UsageLine) => {
+              Row({ space: 8 }) {
+                Text(usageLabel(line.label))
+                  .fontColor('#6E6E6A')
+                  .fontSize(13.5 * this.uiScale)
+                  .layoutWeight(1)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(this.quotaValue(line))
+                  .fontColor('#0F0F0F')
+                  .fontWeight(500)
+                  .fontSize(13.5 * this.uiScale)
+                  .maxLines(1)
+              }.width('100%')
+            }, (line: UsageLine) => line.label + ':' + line.value)
+          }.width('100%')
+        }
+
+        Divider().strokeWidth(0.5).color('#EAEAE4')
+
+        Row({ space: 12 }) {
+          this.metric($r('app.string.session_cost'), this.costValue())
+          this.metric($r('app.string.session_context'), this.contextValue())
         }.width('100%')
-        if (this.usage?.provider || this.usage?.plan) {
-          Text([this.usage?.provider || '', this.usage?.plan || ''].filter((v: string) => !!v).join(' · '))
-            .fontColor($r('app.color.muted')).fontSize(13 * this.uiScale).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-        if (this.usage) {
-          ForEach(this.usage.limits, (line: UsageLine) => {
-            Row({ space: 8 }) {
-              Text(usageLabel(line.label)).fontColor($r('app.color.muted')).layoutWeight(1).fontSize(13 * this.uiScale)
-              Text(this.quotaValue(line)).fontColor($r('app.color.ink')).fontSize(13 * this.uiScale)
-            }.width('100%')
-          }, (line: UsageLine) => line.label + line.value)
-          if (this.usage.cost || this.usage.context) {
-            Divider().color($r('app.color.line'))
-            Row({ space: 12 }) {
-              if (this.usage.cost) { this.metric($r('app.string.session_cost'), this.usage.cost) }
-              if (this.usage.context) { this.metric($r('app.string.session_context'), this.context()) }
-            }.width('100%')
-          }
-        }
-      }.alignItems(HorizontalAlign.Start).width('100%').padding(12)
-    }.id('task-usage').width('100%').height('auto').padding(0).borderRadius(12)
-      .backgroundColor($r('app.color.chip')).onClick(this.onOpen)
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(14)
+        .fontColor(['#9A9A94'])
+    }
+    .id('task-usage')
+    .width('100%')
+    .alignItems(VerticalAlign.Center)
+    .padding({ left: 16, right: 14, top: 14, bottom: 14 })
+    .borderRadius(16)
+    .backgroundColor('#FFFFFC')
+    .border({ width: 0.5, color: '#E6E6DF' })
+    .onClick(this.onOpen)
   }
 }

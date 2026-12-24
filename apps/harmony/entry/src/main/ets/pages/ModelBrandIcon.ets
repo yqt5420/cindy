@@ -6,6 +6,7 @@ export struct ModelBrandIcon {
   @Prop @Watch('resetSource') brand: PickerBrand;
   control: string = '';
   @Prop glyphSize: number = 18;
+  @Prop @Watch('resetSource') inverted: boolean = false;
   @State private source: string = '';
 
   private resetSource(): void { this.refresh(); }
@@ -15,9 +16,12 @@ export struct ModelBrandIcon {
   private refresh(useCustom: boolean = true): void {
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
     if (!ctx) return;
-    const color = ctx.resourceManager.getColorSync($r('app.color.muted').id);
-    const ink = '#' + (color >>> 0).toString(16).padStart(8, '0').slice(-6);
-    const dark = ctx.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+    let ink = '#FFFFFF';
+    if (!this.inverted) {
+      const color = ctx.resourceManager.getColorSync($r('app.color.muted').id);
+      ink = '#' + (color >>> 0).toString(16).padStart(8, '0').slice(-6);
+    }
+    const dark = this.inverted || ctx.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
     this.source = brandImage(this.brand, ink, dark, useCustom);
   }
 
@@ -33,8 +37,10 @@ export struct ModelBrandIcon {
             })
         }, (uri: string) => uri)
       } else {
-        Text(this.brand.monogram).fontSize(11).fontWeight(FontWeight.Medium).fontColor($r('app.color.muted'))
-          .textAlign(TextAlign.Center).width(this.glyphSize).height(this.glyphSize).borderWidth(1).borderColor($r('app.color.line')).borderRadius(4)
+        Text(this.brand.monogram).fontSize(11).fontWeight(FontWeight.Medium)
+          .fontColor(this.inverted ? $r('app.color.on_action') : $r('app.color.muted'))
+          .textAlign(TextAlign.Center).width(this.glyphSize).height(this.glyphSize)
+          .borderWidth(1).borderColor(this.inverted ? $r('app.color.on_action') : $r('app.color.line')).borderRadius(4)
           .id('brand-initial-' + this.control)
       }
     }.width(this.glyphSize + 2).height(this.glyphSize + 2).accessibilityLevel('no-hide-descendants')

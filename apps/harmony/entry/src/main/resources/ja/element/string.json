@@ -1337,6 +1337,14 @@
       "value": "コンピューターで画面収録の許可が必要です"
     },
     {
+      "name": "task_desktop_lock_screen_required",
+      "value": "Windows がロックされており、ロック画面を操作できません。パソコンでロックを解除し、Cindy の「ロック画面の操作」を確認してください。Cindy の再起動や更新後は再承認が必要です。"
+    },
+    {
+      "name": "task_desktop_frame_timeout",
+      "value": "画面の受信がタイムアウトしました。再接続してください。"
+    },
+    {
       "name": "task_desktop_busy",
       "value": "別の端末がこのコンピューターを表示しています"
     },
@@ -3863,6 +3871,18 @@
     {
       "name": "off",
       "value": "オフ"
+    },
+    {
+      "name": "settings_chat_snow",
+      "value": "チャットの雪エフェクト"
+    },
+    {
+      "name": "settings_chat_snow_save_failed",
+      "value": "雪エフェクトの設定を保存できませんでした。もう一度お試しください。"
+    },
+    {
+      "name": "winter_cat_label",
+      "value": "黒猫"
     }
   ]
 }

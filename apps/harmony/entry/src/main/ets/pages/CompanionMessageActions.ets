@@ -1,17 +1,66 @@
-import { pasteboard } from '@kit.BasicServicesKit';
+import { drawing } from '@kit.ArkGraphics2D';
+import { deviceInfo, pasteboard } from '@kit.BasicServicesKit';
+import { animateMotion, badgeSwapTransition, hapticLight, MOTION_FAST_MS } from './Motion';
+
+const glyphFilterCache: Map<string, drawing.ColorFilter> = new Map();
+let glyphThemeEpoch: number = 0;
+
+export function clearGlyphFilterCache(): void {
+  glyphFilterCache.clear();
+  glyphThemeEpoch++;
+  AppStorage.setOrCreate('glyphThemeEpoch', glyphThemeEpoch);
+}
+
+export function resolveGlyphColorFilter(ui: UIContext, tint: ResourceColor, epoch: number): drawing.ColorFilter | undefined {
+  if (deviceInfo.sdkApiVersion < 21) return undefined;
+  if (typeof tint !== 'object' || tint === null) return undefined;
+  const res = tint as Resource;
+  if (typeof res.id !== 'number') return undefined;
+  const key = epoch.toString() + ':' + res.id.toString();
+  const cached = glyphFilterCache.get(key);
+  if (cached) return cached;
+  try {
+    const raw = ui.getHostContext()?.resourceManager.getColorSync(res.id);
+    if (raw === undefined) return undefined;
+    const filter = drawing.ColorFilter.createBlendModeColorFilter({
+      alpha: (raw >>> 24) & 0xff,
+      red: (raw >>> 16) & 0xff,
+      green: (raw >>> 8) & 0xff,
+      blue: raw & 0xff
+    }, drawing.BlendMode.SRC_IN);
+    glyphFilterCache.set(key, filter);
+    return filter;
+  } catch {
+    return undefined;
+  }
+}
 
 @Component
 export struct MessageActionGlyph {
+  @StorageProp('glyphThemeEpoch') private themeEpoch: number = 0;
   @Prop icon: Resource;
   @Prop subdued: boolean = false;
   @Prop glyphSize: number = 14;
   @Prop tint: ResourceColor = $r('app.color.muted');
 
+  private filter(): drawing.ColorFilter | undefined {
+    return resolveGlyphColorFilter(this.getUIContext(), this.subdued ? $r('app.color.faint') : this.tint, this.themeEpoch);
+  }
+
   build() {
-    Stack() {
-      Image(this.icon).width('100%').height('100%')
-      Rect().width('100%').height('100%').fill(this.subdued ? $r('app.color.faint') : this.tint).blendMode(BlendMode.SRC_IN)
-    }.width(this.glyphSize).height(this.glyphSize).blendMode(BlendMode.SRC_OVER, BlendApplyType.OFFSCREEN).accessibilityLevel('no')
+    if (deviceInfo.sdkApiVersion >= 21 && this.filter()) {
+      Image(this.icon)
+        .width(this.glyphSize)
+        .height(this.glyphSize)
+        .supportSvg2(true)
+        .colorFilter(this.filter()!)
+        .accessibilityLevel('no')
+    } else {
+      Stack() {
+        Image(this.icon).width('100%').height('100%')
+        Rect().width('100%').height('100%').fill(this.subdued ? $r('app.color.faint') : this.tint).blendMode(BlendMode.SRC_IN)
+      }.width(this.glyphSize).height(this.glyphSize).blendMode(BlendMode.SRC_OVER, BlendApplyType.OFFSCREEN).accessibilityLevel('no')
+    }
   }
 }
 
@@ -52,10 +101,13 @@ export struct MessageCopyButton {
     this.copying = true;
     try {
       await pasteboard.getSystemPasteboard().setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.text));
+      hapticLight();
       if (this.active) {
-        this.copied = true;
+        animateMotion(this.getUIContext(), MOTION_FAST_MS, () => { this.copied = true; });
         clearTimeout(this.resetTimer);
-        this.resetTimer = setTimeout(() => { this.copied = false; }, 1500);
+        this.resetTimer = setTimeout(() => {
+          if (this.active) animateMotion(this.getUIContext(), MOTION_FAST_MS, () => { this.copied = false; });
+        }, 1500);
       }
     } catch {
       if (this.active) this.getUIContext().getPromptAction().showToast({ message: $r('app.string.copy_failed') });
@@ -64,8 +116,8 @@ export struct MessageCopyButton {
 
   build() {
     Button({ type: ButtonType.Normal }) {
-      if (this.copied) { MessageActionGlyph({ icon: $r('app.media.message_copied') }) }
-      else { MessageActionGlyph({ icon: $r('app.media.message_copy') }) }
+      if (this.copied) { MessageActionGlyph({ icon: $r('app.media.message_copied') }).transition(badgeSwapTransition()) }
+      else { MessageActionGlyph({ icon: $r('app.media.message_copy') }).transition(badgeSwapTransition()) }
     }.width(44).height(44).padding({ top: this.group ? 8 : 0 }).borderRadius(22)
       .align(this.group ? (this.own ? Alignment.TopEnd : Alignment.TopStart) : Alignment.Center).backgroundColor(Color.Transparent)
       .enabled(!!this.text).id(this.controlId)

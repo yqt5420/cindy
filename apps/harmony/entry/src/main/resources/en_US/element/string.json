@@ -181,6 +181,10 @@
       "value": "Connecting…"
     },
     {
+      "name": "reconnecting_notice",
+      "value": "Reconnecting…"
+    },
+    {
       "name": "older",
       "value": "Earlier messages"
     },
@@ -1337,6 +1341,14 @@
       "value": "Screen recording permission is required on the computer"
     },
     {
+      "name": "task_desktop_lock_screen_required",
+      "value": "Windows is locked and lock screen control is unavailable. Unlock the PC and check lock screen control in Cindy. If Cindy restarted or updated, authorize it again."
+    },
+    {
+      "name": "task_desktop_frame_timeout",
+      "value": "Timed out waiting for the desktop. Reconnect to try again."
+    },
+    {
       "name": "task_desktop_busy",
       "value": "Another device is viewing this computer"
     },
@@ -2106,15 +2118,71 @@
     },
     {
       "name": "queue_steer",
-      "value": "Steer now"
+      "value": "Interject"
     },
     {
       "name": "queue_kept",
-      "value": "Kept in the queue"
+      "value": "Not delivered yet. Your message is still queued."
     },
     {
       "name": "queue_remove",
       "value": "Remove queued message"
+    },
+    {
+      "name": "queue_status_queued",
+      "value": "Queued"
+    },
+    {
+      "name": "queue_status_paused",
+      "value": "Paused"
+    },
+    {
+      "name": "queue_pause_send",
+      "value": "Pause sending"
+    },
+    {
+      "name": "queue_resume_send",
+      "value": "Resume sending"
+    },
+    {
+      "name": "queue_paused_count",
+      "value": "%d paused · tap “Paused” under a message to resume"
+    },
+    {
+      "name": "queue_status_steering",
+      "value": "Interjecting…"
+    },
+    {
+      "name": "queue_status_sending",
+      "value": "Sending…"
+    },
+    {
+      "name": "queue_move_up",
+      "value": "Move earlier"
+    },
+    {
+      "name": "queue_move_down",
+      "value": "Move later"
+    },
+    {
+      "name": "queue_cancel_send",
+      "value": "Cancel send"
+    },
+    {
+      "name": "queue_paused_banner",
+      "value": "Queue paused; queued messages won't send automatically"
+    },
+    {
+      "name": "queue_resume_short",
+      "value": "Resume"
+    },
+    {
+      "name": "queue_steer_unsupported",
+      "value": "This engine doesn't support steering. Queued messages will be sent after the current turn."
+    },
+    {
+      "name": "queue_continue_system",
+      "value": "Continue the unfinished task (system instruction)"
     },
     {
       "name": "palette_empty",
@@ -2941,6 +3009,10 @@
       "value": "Context compacted"
     },
     {
+      "name": "session_clear_done",
+      "value": "Conversation context cleared"
+    },
+    {
       "name": "session_branches",
       "value": "Branches"
     },
@@ -3422,7 +3494,7 @@
     },
     {
       "name": "companion_profile_title",
-      "value": "Companion profile"
+      "value": "Companion Settings"
     },
     {
       "name": "companion_memory_title",
@@ -3458,15 +3530,15 @@
     },
     {
       "name": "companion_artifacts_title",
-      "value": "Artifacts & files"
+      "value": "Deliverables"
     },
     {
       "name": "companion_artifacts_empty",
-      "value": "No artifacts yet"
+      "value": "No deliverables yet"
     },
     {
       "name": "companion_home_switch_title",
-      "value": "Switch home computer"
+      "value": "Main computer"
     },
     {
       "name": "companion_home_switch_desc",
@@ -3555,6 +3627,958 @@
     {
       "name": "off",
       "value": "Off"
+    },
+    {
+      "name": "companion_runs_on",
+      "value": "Running on \"%s\""
+    },
+    {
+      "name": "companion_glance_title",
+      "value": "Overview"
+    },
+    {
+      "name": "companion_glance_computers",
+      "value": "Computers"
+    },
+    {
+      "name": "companion_glance_running_here",
+      "value": "Running here"
+    },
+    {
+      "name": "companion_glance_online",
+      "value": "Online"
+    },
+    {
+      "name": "companion_glance_switch_action",
+      "value": "Switch computer"
+    },
+    {
+      "name": "companion_glance_recent_tasks",
+      "value": "Recent tasks"
+    },
+    {
+      "name": "companion_glance_outputs",
+      "value": "Outputs"
+    },
+    {
+      "name": "companion_glance_show_more",
+      "value": "Show more"
+    },
+    {
+      "name": "companion_glance_show_less",
+      "value": "Show less"
+    },
+    {
+      "name": "companion_settings_profile",
+      "value": "Profile & personality"
+    },
+    {
+      "name": "companion_settings_models",
+      "value": "Model chain"
+    },
+    {
+      "name": "companion_settings_voice",
+      "value": "Voice call"
+    },
+    {
+      "name": "companion_settings_skills",
+      "value": "Skills & connections"
+    },
+    {
+      "name": "companion_settings_personal_skills",
+      "value": "Personal skills"
+    },
+    {
+      "name": "companion_settings_connections",
+      "value": "Referenced skills & connections"
+    },
+    {
+      "name": "companion_settings_chat_section",
+      "value": "Chat"
+    },
+    {
+      "name": "companion_settings_show_reply_target",
+      "value": "Show message being replied to"
+    },
+    {
+      "name": "companion_settings_show_reply_target_hint",
+      "value": "Shows which of your messages a companion is replying to. Applies to all companions; earlier replies are not affected."
+    },
+    {
+      "name": "companion_settings_automations",
+      "value": "Automations"
+    },
+    {
+      "name": "companion_settings_projects",
+      "value": "Linked projects"
+    },
+    {
+      "name": "companion_settings_channels",
+      "value": "Messaging channels"
+    },
+    {
+      "name": "companion_settings_channels_empty",
+      "value": "No connected messaging channels"
+    },
+    {
+      "name": "companion_settings_channel_tasks_empty",
+      "value": "No sessions on this channel"
+    },
+    {
+      "name": "companion_settings_search",
+      "value": "Search messages"
+    },
+    {
+      "name": "companion_settings_permissions",
+      "value": "Permissions"
+    },
+    {
+      "name": "companion_settings_memory_entries",
+      "value": "Saved memories"
+    },
+    {
+      "name": "companion_settings_open_source_task",
+      "value": "Open source task"
+    },
+    {
+      "name": "companion_settings_host_upgrade",
+      "value": "Update Cindy on your computer to use this setting"
+    },
+    {
+      "name": "companion_settings_skills_empty",
+      "value": "No personal skills yet"
+    },
+    {
+      "name": "companion_settings_avatar",
+      "value": "Avatar"
+    },
+    {
+      "name": "companion_letter_replied",
+      "value": "replied"
+    },
+    {
+      "name": "companion_letter_open_task",
+      "value": "Open task"
+    },
+    {
+      "name": "companion_started_one",
+      "value": "started"
+    },
+    {
+      "name": "companion_handed_to_one",
+      "value": "handed to"
+    },
+    {
+      "name": "companion_home_moving",
+      "value": "Moving companion to target computer…"
+    },
+    {
+      "name": "companion_started_untitled",
+      "value": "Untitled task"
+    },
+    {
+      "name": "companion_started_heading",
+      "value": "Started tasks"
+    },
+    {
+      "name": "companion_handed_heading",
+      "value": "Handed to"
+    },
+    {
+      "name": "companion_started_status_running",
+      "value": "Running"
+    },
+    {
+      "name": "companion_started_status_needs_action",
+      "value": "Needs action"
+    },
+    {
+      "name": "companion_started_status_error",
+      "value": "Error"
+    },
+    {
+      "name": "companion_started_status_idle",
+      "value": "Idle"
+    },
+    {
+      "name": "companion_background_task",
+      "value": "Background task"
+    },
+    {
+      "name": "companion_task_result",
+      "value": "Task result"
+    },
+    {
+      "name": "companion_task_message_sent",
+      "value": "Message sent to background task"
+    },
+    {
+      "name": "companion_task_status_completed",
+      "value": "Completed"
+    },
+    {
+      "name": "companion_task_status_failed",
+      "value": "Failed"
+    },
+    {
+      "name": "companion_task_status_cancelled",
+      "value": "Cancelled"
+    },
+    {
+      "name": "companion_task_status_timed_out",
+      "value": "Timed out"
+    },
+    {
+      "name": "group_gs_tab_settings",
+      "value": "Settings"
+    },
+    {
+      "name": "group_gs_tab_members",
+      "value": "Members %d"
+    },
+    {
+      "name": "group_gs_you_owner",
+      "value": "Owner"
+    },
+    {
+      "name": "group_gs_you_admin",
+      "value": "Admin"
+    },
+    {
+      "name": "group_gs_invite",
+      "value": "Invite"
+    },
+    {
+      "name": "group_gs_invite_friends",
+      "value": "Invite friends"
+    },
+    {
+      "name": "group_gs_invite_friends_hint",
+      "value": "Generate a link to share with friends"
+    },
+    {
+      "name": "group_gs_invite_bots_hint",
+      "value": "Pick your companions to join directly"
+    },
+    {
+      "name": "group_gs_invite_copied",
+      "value": "Invite link copied"
+    },
+    {
+      "name": "group_gs_invite_added",
+      "value": "Added to group"
+    },
+    {
+      "name": "group_gs_search_bots",
+      "value": "Search companions"
+    },
+    {
+      "name": "group_gs_about",
+      "value": "About"
+    },
+    {
+      "name": "group_gs_edit",
+      "value": "Edit"
+    },
+    {
+      "name": "group_gs_add",
+      "value": "Add"
+    },
+    {
+      "name": "group_gs_about_empty",
+      "value": "Add a topic and description so new members know what this group is for."
+    },
+    {
+      "name": "group_gs_edit_title",
+      "value": "Edit group info"
+    },
+    {
+      "name": "group_gs_topic_hint",
+      "value": "Shown on the first line of About"
+    },
+    {
+      "name": "group_gs_desc_hint",
+      "value": "Companions reference the latest description when replying."
+    },
+    {
+      "name": "group_gs_me",
+      "value": "My settings"
+    },
+    {
+      "name": "group_gs_my_profile",
+      "value": "My profile in this group"
+    },
+    {
+      "name": "group_gs_nickname",
+      "value": "My nickname in this group"
+    },
+    {
+      "name": "group_gs_nickname_hint",
+      "value": "Shown only in this group; leave blank to use your display name."
+    },
+    {
+      "name": "group_gs_avatar_hint",
+      "value": "Shown only in this group and does not affect your account or other groups."
+    },
+    {
+      "name": "group_gs_assistant_computer",
+      "value": "Execution computer"
+    },
+    {
+      "name": "group_gs_choose_computer",
+      "value": "Choose computer"
+    },
+    {
+      "name": "group_gs_mentions_title",
+      "value": "@ Mentions"
+    },
+    {
+      "name": "group_gs_mentions_empty",
+      "value": "No @ mentions yet"
+    },
+    {
+      "name": "group_gs_mentions_mark_all",
+      "value": "Mark all as read"
+    },
+    {
+      "name": "group_gs_mentions_main",
+      "value": "Group"
+    },
+    {
+      "name": "group_gs_mentions_answered",
+      "value": "Answered"
+    },
+    {
+      "name": "group_gs_notif_title",
+      "value": "Notifications"
+    },
+    {
+      "name": "group_gs_notif_all",
+      "value": "All messages"
+    },
+    {
+      "name": "group_gs_notif_mentions",
+      "value": "Mentions only"
+    },
+    {
+      "name": "group_gs_notif_none",
+      "value": "Muted"
+    },
+    {
+      "name": "group_gs_notif_all_hint",
+      "value": "Notify for group messages and followed topic replies"
+    },
+    {
+      "name": "group_gs_notif_mentions_hint",
+      "value": "Notify when someone @mentions you or @all"
+    },
+    {
+      "name": "group_gs_notif_none_hint",
+      "value": "Mute all alerts for this group while keeping unread markers"
+    },
+    {
+      "name": "group_gs_my_teammates",
+      "value": "My companions"
+    },
+    {
+      "name": "group_gs_my_teammates_hint",
+      "value": "Control how other members can use your companions in this group."
+    },
+    {
+      "name": "group_gs_your_teammate",
+      "value": "Your companion"
+    },
+    {
+      "name": "group_gs_access_menu",
+      "value": "Group permissions"
+    },
+    {
+      "name": "group_gs_access_question",
+      "value": "How can others use this companion?"
+    },
+    {
+      "name": "group_gs_access_none",
+      "value": "Only you"
+    },
+    {
+      "name": "group_gs_access_chat",
+      "value": "Group chat only"
+    },
+    {
+      "name": "group_gs_access_tools",
+      "value": "Tools & files"
+    },
+    {
+      "name": "group_gs_access_none_title",
+      "value": "Only you can use it"
+    },
+    {
+      "name": "group_gs_access_chat_title",
+      "value": "Group chat only"
+    },
+    {
+      "name": "group_gs_access_tools_title",
+      "value": "Can use tools and files"
+    },
+    {
+      "name": "group_gs_access_none_hint",
+      "value": "Only you can trigger replies from this companion in this group."
+    },
+    {
+      "name": "group_gs_access_chat_hint",
+      "value": "Replies using group messages only, without accessing your memories, files, or tools."
+    },
+    {
+      "name": "group_gs_access_tools_hint",
+      "value": "Members can use this companion's tools and files; results are visible to the group. Existing approvals still apply."
+    },
+    {
+      "name": "group_gs_access_tools_confirm_title",
+      "value": "Allow tools and files in this group?"
+    },
+    {
+      "name": "group_gs_access_tools_confirm",
+      "value": "Allow tools"
+    },
+    {
+      "name": "group_gs_remove_own_bot",
+      "value": "Remove from group"
+    },
+    {
+      "name": "group_gs_remove_own_bot_hint",
+      "value": "Only removes the companion from this group; it remains in your account."
+    },
+    {
+      "name": "group_gs_manage_hint_owner",
+      "value": "Replies, member permissions, archive, and dissolve"
+    },
+    {
+      "name": "group_gs_manage_hint_admin",
+      "value": "Replies, member permissions, and archive"
+    },
+    {
+      "name": "group_gs_manage_caption",
+      "value": "Only owners and admins can see this page."
+    },
+    {
+      "name": "group_gs_member_perms",
+      "value": "Member permissions"
+    },
+    {
+      "name": "group_gs_allow_member_invites",
+      "value": "Allow members to invite friends"
+    },
+    {
+      "name": "group_gs_allow_member_invites_hint",
+      "value": "When enabled, any joined member can create invite links. Owners and admins only."
+    },
+    {
+      "name": "group_gs_allow_mention_all",
+      "value": "Allow members to @all"
+    },
+    {
+      "name": "group_gs_allow_mention_all_hint",
+      "value": "When enabled, all members can @all; otherwise only owners and admins can."
+    },
+    {
+      "name": "group_gs_replies_section",
+      "value": "Companion replies"
+    },
+    {
+      "name": "group_gs_reply_mode",
+      "value": "When nobody is @mentioned"
+    },
+    {
+      "name": "group_gs_reply_all",
+      "value": "Anyone can reply"
+    },
+    {
+      "name": "group_gs_reply_mentioned",
+      "value": "Mentioned only"
+    },
+    {
+      "name": "group_gs_reply_all_hint",
+      "value": "Companions with nothing to add stay quiet. Quoting or replying in a thread still summons them."
+    },
+    {
+      "name": "group_gs_reply_mentioned_hint",
+      "value": "Companions stay quiet unless @mentioned."
+    },
+    {
+      "name": "group_gs_assistant_hint",
+      "value": "Runs on the computer of whoever @mentions it."
+    },
+    {
+      "name": "group_gs_allow_mention_bots",
+      "value": "Allow @all companions"
+    },
+    {
+      "name": "group_gs_allow_mention_bots_hint",
+      "value": "Owner only. Multiple companions may reply at once; enable with care in large groups."
+    },
+    {
+      "name": "group_gs_speaking_mode",
+      "value": "Speaking order"
+    },
+    {
+      "name": "group_gs_speaking_auto",
+      "value": "Auto"
+    },
+    {
+      "name": "group_gs_speaking_sequential",
+      "value": "Always take turns"
+    },
+    {
+      "name": "group_gs_speaking_auto_hint",
+      "value": "First round thinks in parallel, then takes turns; @mentions speak in mentioned order."
+    },
+    {
+      "name": "group_gs_speaking_sequential_hint",
+      "value": "One companion speaks at a time so later speakers see earlier replies."
+    },
+    {
+      "name": "group_gs_project_dir",
+      "value": "Project folder"
+    },
+    {
+      "name": "group_gs_own_folder",
+      "value": "Automatic"
+    },
+    {
+      "name": "group_gs_project_dir_hint",
+      "value": "Select or change the project folder on your computer."
+    },
+    {
+      "name": "group_gs_archive",
+      "value": "Archive group"
+    },
+    {
+      "name": "group_gs_unarchive",
+      "value": "Unarchive group"
+    },
+    {
+      "name": "group_gs_archive_hint",
+      "value": "Pause the group for everyone while keeping history"
+    },
+    {
+      "name": "group_gs_archive_confirm",
+      "value": "Archiving pauses new messages and companion activity for everyone. History stays readable and can be unarchived later."
+    },
+    {
+      "name": "group_gs_unarchive_hint",
+      "value": "Resume messages and companion activity"
+    },
+    {
+      "name": "group_gs_archived_notice",
+      "value": "This group is archived. You can still read its history."
+    },
+    {
+      "name": "group_gs_dissolved_notice",
+      "value": "This group was dissolved. Accessible history remains readable."
+    },
+    {
+      "name": "group_gs_sole_owner_notice",
+      "value": "You are the only member left. You can archive the group to preserve history."
+    },
+    {
+      "name": "group_gs_hide",
+      "value": "Remove from my list"
+    },
+    {
+      "name": "group_gs_hide_hint",
+      "value": "Stay in the group, just hide it from your list"
+    },
+    {
+      "name": "group_gs_hide_confirm",
+      "value": "Hide this group from your list on all devices without leaving or affecting others."
+    },
+    {
+      "name": "group_gs_leave",
+      "value": "Leave group"
+    },
+    {
+      "name": "group_gs_leave_hint",
+      "value": "Stop receiving messages and lose access to group history"
+    },
+    {
+      "name": "group_gs_leave_hint_bots",
+      "value": "Your companions will leave with you"
+    },
+    {
+      "name": "group_gs_leave_confirm",
+      "value": "You and your companions will leave this group and lose access to messages and history."
+    },
+    {
+      "name": "group_gs_leave_blocked",
+      "value": "Transfer group ownership to someone else before leaving"
+    },
+    {
+      "name": "group_gs_dissolve",
+      "value": "Dissolve group"
+    },
+    {
+      "name": "group_gs_dissolve_hint",
+      "value": "Permanent; nobody can send messages anymore"
+    },
+    {
+      "name": "group_gs_dissolve_confirm",
+      "value": "Dissolving cannot be undone. Nobody can send messages, running work stops, and invite links become invalid."
+    },
+    {
+      "name": "group_gs_delete_local",
+      "value": "Delete group"
+    },
+    {
+      "name": "group_gs_delete_local_confirm",
+      "value": "Deletes only this group and its messages. Your companions, memories, and direct chats are unaffected."
+    },
+    {
+      "name": "group_gs_role_member",
+      "value": "Member"
+    },
+    {
+      "name": "group_gs_tag_you",
+      "value": "You"
+    },
+    {
+      "name": "group_gs_tag_teammate",
+      "value": "Companion"
+    },
+    {
+      "name": "group_gs_tag_external",
+      "value": "External"
+    },
+    {
+      "name": "group_gs_status_paused",
+      "value": "Paused"
+    },
+    {
+      "name": "group_gs_transfer_confirm",
+      "value": "They will become the owner and you will become an admin."
+    },
+    {
+      "name": "group_gs_remove_confirm",
+      "value": "They will lose access to this group and any companions they brought will also leave."
+    },
+    {
+      "name": "group_gs_topics_mine",
+      "value": "Related to me"
+    },
+    {
+      "name": "group_gs_topics_all",
+      "value": "All"
+    },
+    {
+      "name": "group_gs_topics_search",
+      "value": "Search topics or members"
+    },
+    {
+      "name": "group_gs_topics_empty",
+      "value": "No topics in this group yet"
+    },
+    {
+      "name": "group_gs_topics_empty_mine",
+      "value": "No topics involving you yet"
+    },
+    {
+      "name": "group_gs_topics_new_replies",
+      "value": "%d new"
+    },
+    {
+      "name": "svg_preview",
+      "value": "Preview"
+    },
+    {
+      "name": "svg_source",
+      "value": "Source"
+    },
+    {
+      "name": "svg_render_failed",
+      "value": "SVG preview unavailable, showing source"
+    },
+    {
+      "name": "memory_read_count",
+      "value": "Read %d memories"
+    },
+    {
+      "name": "memory_saved_title",
+      "value": "Remembered: %s"
+    },
+    {
+      "name": "memory_sheet_title",
+      "value": "Memory"
+    },
+    {
+      "name": "memory_scope_user",
+      "value": "User memory"
+    },
+    {
+      "name": "memory_scope_project",
+      "value": "Project memory"
+    },
+    {
+      "name": "memory_edit",
+      "value": "Edit"
+    },
+    {
+      "name": "memory_save",
+      "value": "Save"
+    },
+    {
+      "name": "memory_delete",
+      "value": "Delete memory"
+    },
+    {
+      "name": "memory_delete_confirm",
+      "value": "Delete this memory? This cannot be undone."
+    },
+    {
+      "name": "memory_title_placeholder",
+      "value": "Memory title"
+    },
+    {
+      "name": "memory_body_placeholder",
+      "value": "Memory content"
+    },
+    {
+      "name": "memory_required",
+      "value": "Title and content are required"
+    },
+    {
+      "name": "memory_too_long",
+      "value": "Content cannot exceed 8 KB"
+    },
+    {
+      "name": "memory_saved_toast",
+      "value": "Saved"
+    },
+    {
+      "name": "memory_deleted_toast",
+      "value": "Memory deleted"
+    },
+    {
+      "name": "memory_conflict",
+      "value": "This memory was updated elsewhere. Reload the latest version before saving."
+    },
+    {
+      "name": "memory_reload_latest",
+      "value": "Reload latest"
+    },
+    {
+      "name": "memory_missing",
+      "value": "This memory no longer exists or was deleted."
+    },
+    {
+      "name": "memory_unsupported",
+      "value": "This computer does not support viewing or editing memories yet. Update desktop Cindy to use this feature."
+    },
+    {
+      "name": "memory_load_failed",
+      "value": "Failed to load memory"
+    },
+    {
+      "name": "memory_save_failed",
+      "value": "Failed to save memory"
+    },
+    {
+      "name": "scheduled_prompt_label",
+      "value": "Scheduled"
+    },
+    {
+      "name": "image_input_unsupported",
+      "value": "The current model does not support image input. Switch to a vision-capable model or remove images first."
+    },
+    {
+      "name": "safety_refusal_notice",
+      "value": "This reply was blocked by the model provider safety policy"
+    },
+    {
+      "name": "safety_switch_retry",
+      "value": "Switch model & retry"
+    },
+    {
+      "name": "safety_switching_toast",
+      "value": "Switching model and retrying…"
+    },
+    {
+      "name": "pr_capsule_failed",
+      "value": "Checks failing"
+    },
+    {
+      "name": "pr_capsule_conflict",
+      "value": "Has conflicts"
+    },
+    {
+      "name": "pr_capsule_pending",
+      "value": "Checking"
+    },
+    {
+      "name": "pr_capsule_passed",
+      "value": "Checks passed"
+    },
+    {
+      "name": "pr_capsule_open",
+      "value": "Open"
+    },
+    {
+      "name": "pr_capsule_draft",
+      "value": "Draft"
+    },
+    {
+      "name": "pr_capsule_merged",
+      "value": "Merged"
+    },
+    {
+      "name": "pr_capsule_closed",
+      "value": "Closed"
+    },
+    {
+      "name": "pr_capsule_unavailable",
+      "value": "Status unavailable"
+    },
+    {
+      "name": "pr_capsule_count",
+      "value": "%d PRs"
+    },
+    {
+      "name": "pr_capsule_collapse",
+      "value": "Collapse"
+    },
+    {
+      "name": "hidden_groups_title",
+      "value": "Hidden groups"
+    },
+    {
+      "name": "hidden_groups_empty",
+      "value": "No hidden groups"
+    },
+    {
+      "name": "hidden_groups_restore",
+      "value": "Restore"
+    },
+    {
+      "name": "hidden_groups_restored",
+      "value": "Group restored"
+    },
+    {
+      "name": "home_opt_show_buddies",
+      "value": "Show teammate tasks"
+    },
+    {
+      "name": "row_mark_read",
+      "value": "Mark as read"
+    },
+    {
+      "name": "row_mark_unread",
+      "value": "Mark as unread"
+    },
+    {
+      "name": "session_mark_unread_unsupported",
+      "value": "Update Cindy on the connected computer to mark sessions as unread."
+    },
+    {
+      "name": "companion_pin",
+      "value": "Pin to top"
+    },
+    {
+      "name": "companion_unpin",
+      "value": "Unpin"
+    },
+    {
+      "name": "companion_pin_failed",
+      "value": "Couldn’t change the buddy’s pin."
+    },
+    {
+      "name": "task_archived_notice",
+      "value": "Archived “%s”"
+    },
+    {
+      "name": "task_archive_undo",
+      "value": "Undo"
+    },
+    {
+      "name": "worktree_branch_and_workspace",
+      "value": "Branch and workspace"
+    },
+    {
+      "name": "worktree_short_label",
+      "value": "worktree"
+    },
+    {
+      "name": "worktree_isolate_on_demand",
+      "value": "On demand"
+    },
+    {
+      "name": "worktree_isolate_now",
+      "value": "Immediately"
+    },
+    {
+      "name": "worktree_on_demand_hint",
+      "value": "Start with read-only access. Create a workspace for edits, builds or tests."
+    },
+    {
+      "name": "worktree_immediate_hint",
+      "value": "Create an isolated worktree immediately when starting the task."
+    },
+    {
+      "name": "companion_glance_active",
+      "value": "Active"
+    },
+    {
+      "name": "companion_glance_snoozed",
+      "value": "Snoozed"
+    },
+    {
+      "name": "companion_glance_archived",
+      "value": "Processed"
+    },
+    {
+      "name": "group_topic_locked",
+      "value": "Locked"
+    },
+    {
+      "name": "group_topic_lock",
+      "value": "Lock topic"
+    },
+    {
+      "name": "group_topic_unlock",
+      "value": "Unlock topic"
+    },
+    {
+      "name": "group_topic_locked_notice",
+      "value": "Topic is locked. Only admins can reply."
+    },
+    {
+      "name": "group_topic_running",
+      "value": "Working"
+    },
+    {
+      "name": "group_topic_no_replies",
+      "value": "No replies yet"
+    },
+    {
+      "name": "group_slowmode_cooldown",
+      "value": "Slowmode · wait %s to send"
+    },
+    {
+      "name": "group_slowmode_topic_cooldown",
+      "value": "Slowmode · wait %s to start a topic"
+    },
+    {
+      "name": "queue_cancel_edit_lock",
+      "value": "Cancel edit"
+    },
+    {
+      "name": "settings_chat_snow",
+      "value": "Snow in chats"
+    },
+    {
+      "name": "settings_chat_snow_save_failed",
+      "value": "Couldn’t save the snow setting. Try again."
+    },
+    {
+      "name": "winter_cat_label",
+      "value": "Black cat"
     }
   ]
 }

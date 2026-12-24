@@ -86,7 +86,7 @@ export struct QuestionStep {
     Column({ space: 8 }) {
       if (!this.editorOnly) {
         Text(this.question.label).fontSize(17 * this.uiScale).lineHeight(24 * this.uiScale).fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.ink')).copyOption(CopyOptions.InApp)
+          .fontColor($r('app.color.ink')).copyOption(CopyOptions.LocalDevice)
         if (this.source) {
           QuestionLink({ label: this.source.kind === 'image' ? $r('app.string.question_source_image') : $r('app.string.question_source_context'),
             control: 'ask-source', arrow: true, action: () => this.jump(this.source!.clientId) })
@@ -100,17 +100,17 @@ export struct QuestionStep {
             QuestionOption({ option: option, selected: !!this.question.options[index]?.selected,
               multi: this.question.multi, group: JSON.stringify([this.requestId, this.question.key]), available: this.available,
               control: JSON.stringify([this.requestId, this.question.key, option.label]), choose: () => {
-                if (!this.question.multi) this.custom = false;
+                if (!this.question.multi && !this.question.combineSingle) this.custom = false;
                 this.change(this.question.key, option.label, true);
               } })
             if (option.preview) {
               Scroll() {
                 Text(option.preview).width('100%').fontFamily('monospace').fontSize(13 * this.uiScale).lineHeight(18 * this.uiScale)
-                  .fontColor($r('app.color.ink')).copyOption(CopyOptions.InApp).padding(8)
+                  .fontColor($r('app.color.ink')).copyOption(CopyOptions.LocalDevice).padding(8)
               }.width('100%').constraintSize({ maxHeight: 192 }).align(Alignment.TopStart).backgroundColor($r('app.color.chat_code_surface'))
             }
           }, (option: Choice, index: number) => JSON.stringify([this.question.key, index, option.label]))
-          if (this.question.free && !this.editorOnly && !this.custom && !this.question.value) {
+          if (this.question.free && !this.question.combineSingle && !this.editorOnly && !this.custom && !this.question.value) {
             Divider().strokeWidth('1px').color($r('app.color.line'))
             Button({ type: ButtonType.Normal }) {
               Text($r('app.string.question_custom')).width('100%').fontSize(16 * this.uiScale).fontColor($r('app.color.muted'))
@@ -122,7 +122,7 @@ export struct QuestionStep {
           }
         }.width('100%').borderRadius(12).borderWidth('1px').borderColor($r('app.color.line')).clip(true)
       }
-      if (this.question.free && (this.editorOnly || !this.question.options.length || this.custom || this.question.value)) {
+      if (this.question.free && (this.editorOnly || this.question.combineSingle || !this.question.options.length || this.custom || this.question.value)) {
         TextInput({ text: this.question.value, placeholder: $r('app.string.question_input') }).id(this.editorOnly ? 'followup-input-' + this.question.key : 'ask-input')
           .width('100%').fontSize(16 * this.uiScale).fontColor($r('app.color.ink')).accessibilityText(this.question.label)
           .enabled(this.available).onChange((value: string, preview?: PreviewText) => {

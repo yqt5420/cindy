@@ -314,7 +314,7 @@ export struct SharedGuestPage {
               control: 'guest-create-invite', action: () => this.generateInvite() })
             if (this.inviteCode) {
               Text(this.inviteCode).fontSize(13 * this.uiScale).fontFamily('monospace').fontColor($r('app.color.muted'))
-                .copyOption(CopyOptions.InApp).width('100%').padding(10).backgroundColor($r('app.color.chip')).borderRadius(8)
+                .copyOption(CopyOptions.LocalDevice).width('100%').padding(10).backgroundColor($r('app.color.chip')).borderRadius(8)
             }
           }
           Divider().strokeWidth('1px').color($r('app.color.line'))
@@ -339,7 +339,7 @@ export struct SharedGuestPage {
             .fontSize(15 * this.uiScale).fontColor($r('app.color.danger')).backgroundColor($r('app.color.chip'))
             .enabled(!this.busy).onClick(() => this.confirmLeaveOrClose())
         }.width('100%').padding(16)
-      }.width('100%').height('100%')
+      }.width('100%').height('100%').edgeEffect(EdgeEffect.Spring)
     }
   }
 
@@ -365,7 +365,7 @@ export struct SharedGuestPage {
             if (!this.list.length && !this.busy && !this.problem) {
               ListItem() { Text(managementText(this.locale, 'joinedEmpty')).fontSize(15 * this.uiScale).fontColor($r('app.color.muted')).padding(16) }
             }
-          }.id('guest-list').width('100%').layoutWeight(1).scrollBar(BarState.Auto)
+          }.id('guest-list').width('100%').layoutWeight(1).cachedCount(6).edgeEffect(EdgeEffect.Spring).scrollBar(BarState.Auto)
             .divider({ strokeWidth: '1px', color: $r('app.color.line'), startMargin: 32, endMargin: 32 }).contentEndOffset(24)
         } else {
           if (this.approvals.length) {
@@ -421,7 +421,7 @@ export struct SharedGuestPage {
                 }
               }.borderWidth(this.focused === row.id ? 1 : 0).borderRadius(8).borderColor($r('app.color.muted'))
             }, (row: GuestRow) => JSON.stringify([row.id, row.title, row.detail, row.sender, row.questionHistory]))
-          }.width('100%').layoutWeight(1).scrollBar(BarState.Auto)
+          }.width('100%').layoutWeight(1).cachedCount(6).edgeEffect(EdgeEffect.Spring).scrollBar(BarState.Auto)
           if (this.attachments.length) {
             Scroll() {
               Row({ space: 6 }) {
@@ -448,6 +448,7 @@ export struct SharedGuestPage {
         .bindSheet(!!this.sheet, this.sheetBody(), {
           height: this.sheet === 'attach' ? SheetSize.FIT_CONTENT : SheetSize.MEDIUM,
           dragBar: true, showClose: true, backgroundColor: $r('app.color.panel'),
+          radius: { topLeft: 24, topRight: 24, bottomLeft: 0, bottomRight: 0 },
           onWillDismiss: (event: DismissSheetAction) => { this.sheet = ''; event.dismiss(); }
         })
     }.title(this.title || this.getUIContext().getHostContext()!.resourceManager.getStringSync($r('app.string.guest_title').id),

@@ -5,7 +5,7 @@ export function isAccountPanel(panel: string): boolean {
 }
 
 export function isPagePanel(panel: string): boolean {
-  return isAccountPanel(panel) || ['settings', 'device-name', 'task-files', 'task-desktop'].includes(panel);
+  return isAccountPanel(panel) || ['settings', 'device-name', 'task-files', 'task-desktop', 'task-terminal', 'home-desktop'].includes(panel);
 }
 
 export function panelAfterNotification(panel: string): string {

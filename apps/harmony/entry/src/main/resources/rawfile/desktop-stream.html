@@ -2,57 +2,587 @@
 <html>
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src blob:; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; media-src blob:; base-uri 'none'; form-action 'none'">
   <style>
-    html, body, video { width: 100%; height: 100%; margin: 0; background: transparent; }
-    video { object-fit: contain; }
+    * { box-sizing: border-box; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: #F8F8F4;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    #stage {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+    }
+    #bg {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      z-index: 0;
+      display: none;
+    }
+    #bg-canvas {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      filter: blur(16px);
+      transform: scale(1.12);
+      transform-origin: center;
+      opacity: 0.72;
+    }
+    #picture {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      box-shadow: 0 0 10px rgba(0, 0, 0, 0.16);
+      overflow: hidden;
+      background: #141414;
+      display: none;
+    }
+    #image, #video {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: fill;
+      display: block;
+      pointer-events: none;
+      border: 0;
+      outline: 0;
+    }
+    #image { z-index: 1; }
+    #image:not([src]) { display: none; }
+    #video { z-index: 2; display: none; }
+    #cursor {
+      position: absolute;
+      z-index: 3;
+      pointer-events: none;
+      display: none;
+    }
+    #cursor-image {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
   </style>
 </head>
 <body>
-<video muted autoplay playsinline></video>
+<div id="stage">
+  <div id="bg"><canvas id="bg-canvas"></canvas></div>
+  <div id="picture">
+    <img id="image" alt="">
+    <video id="video" muted autoplay playsinline></video>
+  </div>
+  <div id="cursor"><img id="cursor-image" alt=""></div>
+</div>
 <script>
 'use strict';
-const video = document.querySelector('video');
-let peer;
+const stage = document.getElementById('stage');
+const bg = document.getElementById('bg');
+const bgCanvas = document.getElementById('bg-canvas');
+const bgContext = bgCanvas ? bgCanvas.getContext('2d') : null;
+const picture = document.getElementById('picture');
+const image = document.getElementById('image');
+const video = document.getElementById('video');
+const cursorEl = document.getElementById('cursor');
+const cursorImage = document.getElementById('cursor-image');
+
+let peer = null;
+let dc = null;
 let offer = '';
 let state = 'pending';
-let offerTimer;
+let offerTimer = null;
+let statsTimer = null;
+let frameCheckTimer = null;
+let audioMuted = true;
+let videoPresented = false;
+let hasImage = false;
+let remoteCursor = null;
+let cursorMode = 'touch';
 
-window.closeStream = () => {
-  const previous = peer;
-  peer = undefined;
-  clearTimeout(offerTimer);
-  offer = '';
-  state = 'failed';
-  video.onplaying = null;
-  video.srcObject = null;
-  previous?.close();
+let viewZoom = 1;
+let viewPanX = 0;
+let viewPanY = 0;
+let deskW = 1920;
+let deskH = 1080;
+
+let prevBytes = 0;
+let prevAt = 0;
+let prevFrames = 0;
+let prevLost = 0;
+let prevRecv = 0;
+let latestStats = { transport: 'video', bytesPerSecond: 0, rttMs: null, fps: null, packetLossPercent: null };
+
+let bgRects = null;
+let bgAxis = 'y';
+let bgDpr = 1;
+let bgDrawFrame = null;
+let bgLoopFrame = null;
+let bgDrawnAt = -Infinity;
+
+const BG_EDGE = 0.05;
+const BG_CENTER = 1 - 2 * BG_EDGE;
+
+function currentRect() {
+  const vw = Math.max(1, stage.clientWidth || window.innerWidth || 1);
+  const vh = Math.max(1, stage.clientHeight || window.innerHeight || 1);
+  const dw = Math.max(1, deskW || (videoPresented && video.videoWidth) || image.naturalWidth || 1920);
+  const dh = Math.max(1, deskH || (videoPresented && video.videoHeight) || image.naturalHeight || 1080);
+  const fit = Math.min(vw / dw, vh / dh);
+  const w = dw * fit * viewZoom;
+  const h = dh * fit * viewZoom;
+  const x = (vw - w) / 2 + viewPanX;
+  const y = (vh - h) / 2 + viewPanY;
+  return { vw, vh, dw, dh, x, y, w, h };
+}
+
+function backgroundSegments(vw, vh, dw, dh) {
+  if (!(vw > 0 && vh > 0 && dw > 0 && dh > 0)) return null;
+  const s = Math.min(vw / dw, vh / dh);
+  const w = dw * s;
+  const h = dh * s;
+  if (w < vw - 1) {
+    const centerW = w * BG_CENTER;
+    const centerX = vw / 2 - centerW / 2;
+    const sideW = centerX;
+    const top = (vh - h) / 2;
+    return { axis: 'x', w, h, top, centerW, centerX, sideW };
+  }
+  if (h < vh - 1) {
+    const centerH = h * BG_CENTER;
+    const centerY = vh / 2 - centerH / 2;
+    const sideH = centerY;
+    const left = (vw - w) / 2;
+    return { axis: 'y', w, h, left, centerH, centerY, sideH };
+  }
+  return null;
+}
+
+function stopBackgroundLoop() {
+  if (bgLoopFrame !== null && typeof video.cancelVideoFrameCallback === 'function') {
+    try { video.cancelVideoFrameCallback(bgLoopFrame); } catch {}
+  }
+  bgLoopFrame = null;
+}
+
+function drawBackground() {
+  if (!bgContext || !bgRects) return;
+  const useVideo = videoPresented && video.videoWidth > 0 && video.videoHeight > 0;
+  const src = useVideo ? video : image;
+  const sw = useVideo ? video.videoWidth : image.naturalWidth;
+  const sh = useVideo ? video.videoHeight : image.naturalHeight;
+  if ((!useVideo && (!hasImage || !image.complete)) || !(sw > 0 && sh > 0)) return;
+  bgDrawnAt = performance.now();
+  bgContext.setTransform(bgDpr, 0, 0, bgDpr, 0, 0);
+  bgContext.clearRect(0, 0, bgCanvas.width / bgDpr, bgCanvas.height / bgDpr);
+  const horizontal = bgAxis === 'x';
+  const sourceLength = horizontal ? sw : sh;
+  const cuts = [0, BG_EDGE, 1 - BG_EDGE, 1];
+  try {
+    for (let i = 0; i < bgRects.length; i++) {
+      const rect = bgRects[i];
+      const origin = cuts[i] * sourceLength;
+      const length = (cuts[i + 1] - cuts[i]) * sourceLength;
+      bgContext.drawImage(
+        src,
+        horizontal ? origin : 0,
+        horizontal ? 0 : origin,
+        horizontal ? length : sw,
+        horizontal ? sh : length,
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h
+      );
+    }
+  } catch {}
+}
+
+function scheduleBackgroundDraw() {
+  if (bgDrawFrame !== null || !bgRects || !bgContext) return;
+  bgDrawFrame = requestAnimationFrame(() => {
+    bgDrawFrame = null;
+    drawBackground();
+  });
+}
+
+function startBackgroundLoop() {
+  if (bgLoopFrame !== null || !bgContext || !bgRects || !videoPresented) return;
+  if (typeof video.requestVideoFrameCallback !== 'function') return;
+  const handle = video.requestVideoFrameCallback(() => {
+    if (bgLoopFrame !== handle) return;
+    bgLoopFrame = null;
+    if (performance.now() - bgDrawnAt >= 120) drawBackground();
+    startBackgroundLoop();
+  });
+  bgLoopFrame = handle;
+}
+
+function paintBackground(r) {
+  if (!bg || !bgCanvas || !bgContext) return;
+  if (!videoPresented && !hasImage) {
+    bg.style.display = 'none';
+    bgRects = null;
+    stopBackgroundLoop();
+    return;
+  }
+  const seg = backgroundSegments(r.vw, r.vh, r.dw, r.dh);
+  if (!seg) {
+    bg.style.display = 'none';
+    bgRects = null;
+    stopBackgroundLoop();
+    return;
+  }
+  bg.style.display = 'block';
+  bgAxis = seg.axis;
+  bgRects = seg.axis === 'x'
+    ? [
+        { x: 0, y: seg.top, w: seg.sideW, h: seg.h },
+        { x: seg.centerX, y: seg.top, w: seg.centerW, h: seg.h },
+        { x: seg.centerX + seg.centerW, y: seg.top, w: seg.sideW, h: seg.h },
+      ]
+    : [
+        { x: seg.left, y: 0, w: seg.w, h: seg.sideH },
+        { x: seg.left, y: seg.centerY, w: seg.w, h: seg.centerH },
+        { x: seg.left, y: seg.centerY + seg.centerH, w: seg.w, h: seg.sideH },
+      ];
+  bgDpr = 0.5;
+  const bw = Math.max(1, Math.round(r.vw * bgDpr));
+  const bh = Math.max(1, Math.round(r.vh * bgDpr));
+  if (bgCanvas.width !== bw || bgCanvas.height !== bh) {
+    bgCanvas.width = bw;
+    bgCanvas.height = bh;
+  }
+  scheduleBackgroundDraw();
+  startBackgroundLoop();
+}
+
+function renderCursor(r) {
+  if (!remoteCursor || !remoteCursor.visible || cursorMode === 'touch') {
+    cursorEl.style.display = 'none';
+    return;
+  }
+  cursorEl.style.width = remoteCursor.width + 'px';
+  cursorEl.style.height = remoteCursor.height + 'px';
+  cursorEl.style.left = (r.x + remoteCursor.x * r.w - remoteCursor.hotX) + 'px';
+  cursorEl.style.top = (r.y + remoteCursor.y * r.h - remoteCursor.hotY) + 'px';
+  cursorEl.style.display = 'block';
+}
+
+function renderLayout() {
+  const r = currentRect();
+  if (videoPresented || hasImage) {
+    picture.style.display = 'block';
+    picture.style.left = r.x + 'px';
+    picture.style.top = r.y + 'px';
+    picture.style.width = r.w + 'px';
+    picture.style.height = r.h + 'px';
+  } else {
+    picture.style.display = 'none';
+  }
+  paintBackground(r);
+  renderCursor(r);
+}
+
+window.addEventListener('resize', renderLayout);
+image.addEventListener('load', () => {
+  hasImage = true;
+  if (!deskW && image.naturalWidth) deskW = image.naturalWidth;
+  if (!deskH && image.naturalHeight) deskH = image.naturalHeight;
+  renderLayout();
+});
+video.addEventListener('timeupdate', () => {
+  if (videoPresented && typeof video.requestVideoFrameCallback !== 'function' && performance.now() - bgDrawnAt >= 150) {
+    scheduleBackgroundDraw();
+  }
+});
+
+function validCursor(v) {
+  return !!v && typeof v === 'object' && typeof v.visible === 'boolean' &&
+    [v.x, v.y, v.width, v.height, v.hotX, v.hotY].every(Number.isFinite) &&
+    v.x >= 0 && v.x <= 1 && v.y >= 0 && v.y <= 1 &&
+    v.width > 0 && v.width <= 256 && v.height > 0 && v.height <= 256 &&
+    v.hotX >= 0 && v.hotX <= v.width && v.hotY >= 0 && v.hotY <= v.height &&
+    typeof v.png === 'string' && v.png.length <= 65536 &&
+    /^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(v.png);
+}
+
+function resetStats() {
+  clearInterval(statsTimer);
+  statsTimer = null;
+  prevBytes = 0;
+  prevAt = 0;
+  prevFrames = 0;
+  prevLost = 0;
+  prevRecv = 0;
+  latestStats = { transport: 'video', bytesPerSecond: 0, rttMs: null, fps: null, packetLossPercent: null };
+}
+
+async function sampleStats(current) {
+  if (!current || current !== peer) return;
+  try {
+    const report = await current.getStats();
+    if (current !== peer) return;
+    let totalBytes = 0;
+    let videoFps = null;
+    let framesDecoded = 0;
+    let packetsLost = 0;
+    let packetsReceived = 0;
+    let selectedPair = null;
+    let selectedPairId = '';
+    const candidates = new Map();
+    const pairs = new Map();
+
+    report.forEach(stat => {
+      if (stat.type === 'local-candidate' || stat.type === 'remote-candidate') {
+        candidates.set(stat.id, stat);
+      } else if (stat.type === 'candidate-pair') {
+        pairs.set(stat.id, stat);
+        if (stat.selected || (stat.nominated && stat.state === 'succeeded')) {
+          selectedPair = stat;
+        }
+      } else if (stat.type === 'transport' && stat.selectedCandidatePairId) {
+        selectedPairId = stat.selectedCandidatePairId;
+      } else if (stat.type === 'inbound-rtp') {
+        if (typeof stat.bytesReceived === 'number') totalBytes += stat.bytesReceived;
+        const kind = stat.kind || stat.mediaType;
+        if (kind === 'video') {
+          if (typeof stat.framesPerSecond === 'number' && Number.isFinite(stat.framesPerSecond)) {
+            videoFps = Math.round(stat.framesPerSecond);
+          }
+          if (typeof stat.framesDecoded === 'number') framesDecoded = stat.framesDecoded;
+          if (typeof stat.packetsLost === 'number') packetsLost = Math.max(0, stat.packetsLost);
+          if (typeof stat.packetsReceived === 'number') packetsReceived = Math.max(0, stat.packetsReceived);
+        }
+      }
+    });
+
+    if (!selectedPair && selectedPairId && pairs.has(selectedPairId)) {
+      selectedPair = pairs.get(selectedPairId);
+    }
+
+    let transport = 'video';
+    let rttMs = null;
+    if (selectedPair) {
+      const localCand = candidates.get(selectedPair.localCandidateId);
+      const remoteCand = candidates.get(selectedPair.remoteCandidateId);
+      if (localCand?.candidateType === 'relay' || remoteCand?.candidateType === 'relay') {
+        transport = 'relay';
+      } else if (localCand || remoteCand) {
+        transport = 'direct';
+      }
+      if (typeof selectedPair.currentRoundTripTime === 'number' && Number.isFinite(selectedPair.currentRoundTripTime)) {
+        rttMs = Math.round(selectedPair.currentRoundTripTime * 1000);
+      }
+    }
+
+    const now = Date.now();
+    let bytesPerSecond = latestStats.bytesPerSecond;
+    let fps = videoFps;
+    let packetLossPercent = latestStats.packetLossPercent;
+    if (prevAt > 0 && now > prevAt) {
+      const dt = (now - prevAt) / 1000;
+      const dBytes = Math.max(0, totalBytes - prevBytes);
+      bytesPerSecond = Math.round(dBytes / dt);
+      if (fps === null && framesDecoded >= prevFrames) {
+        fps = Math.round((framesDecoded - prevFrames) / dt);
+      }
+      const dLost = Math.max(0, packetsLost - prevLost);
+      const dRecv = Math.max(0, packetsReceived - prevRecv);
+      const dTotal = dLost + dRecv;
+      if (dTotal > 0) {
+        packetLossPercent = Math.min(100, Math.round((dLost / dTotal) * 1000) / 10);
+      } else if (packetsReceived > 0) {
+        packetLossPercent = 0;
+      }
+    }
+    prevAt = now;
+    prevBytes = totalBytes;
+    prevFrames = framesDecoded;
+    prevLost = packetsLost;
+    prevRecv = packetsReceived;
+
+    latestStats = { transport, bytesPerSecond, rttMs, fps, packetLossPercent };
+  } catch {}
+}
+
+function markVideoPlaying(current) {
+  if (current !== peer || videoPresented) return;
+  videoPresented = true;
+  state = 'playing';
+  video.style.display = 'block';
+  if (video.videoWidth > 0 && video.videoHeight > 0 && (!deskW || !deskH)) {
+    deskW = video.videoWidth;
+    deskH = video.videoHeight;
+  }
+  renderLayout();
+  scheduleBackgroundDraw();
+  startBackgroundLoop();
+}
+
+window.setView = (zoom, panX, panY, dw, dh, mode) => {
+  if (Number.isFinite(zoom) && zoom > 0) viewZoom = zoom;
+  if (Number.isFinite(panX)) viewPanX = panX;
+  if (Number.isFinite(panY)) viewPanY = panY;
+  if (Number.isFinite(dw) && dw > 0) deskW = dw;
+  if (Number.isFinite(dh) && dh > 0) deskH = dh;
+  if (typeof mode === 'string') cursorMode = mode;
+  renderLayout();
 };
 
-window.startStream = async servers => {
+window.setFallbackFrame = dataUrl => {
+  if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/jpeg;base64,')) {
+    image.src = dataUrl;
+    hasImage = true;
+    renderLayout();
+  }
+};
+
+window.closeStream = () => {
+  const previousPeer = peer;
+  const previousDc = dc;
+  peer = null;
+  dc = null;
+  clearTimeout(offerTimer);
+  offerTimer = null;
+  clearInterval(frameCheckTimer);
+  frameCheckTimer = null;
+  resetStats();
+  stopBackgroundLoop();
+  offer = '';
+  state = 'failed';
+  videoPresented = false;
+  video.onplaying = null;
+  video.srcObject = null;
+  video.style.display = 'none';
+  try { previousDc?.close(); } catch {}
+  try { previousPeer?.close(); } catch {}
+  renderLayout();
+};
+
+window.setAudioMuted = muted => {
+  audioMuted = !!muted;
+  video.muted = audioMuted;
+  if (!audioMuted && video.srcObject) {
+    video.play().catch(() => {
+      // Keep muted playback alive if autoplay requires a user gesture.
+      video.muted = true;
+      video.play().catch(() => {});
+    });
+  }
+};
+
+window.startStream = async (servers, wantAudio) => {
   window.closeStream();
   state = 'pending';
+  audioMuted = !wantAudio;
   let current;
   try {
-    current = new RTCPeerConnection({ iceServers: servers });
+    current = new RTCPeerConnection({
+      iceServers: Array.isArray(servers) ? servers : [],
+      bundlePolicy: 'max-bundle',
+    });
     peer = current;
+    const channel = current.createDataChannel('input-v1');
+    dc = channel;
+    channel.onmessage = e => {
+      if (current !== peer || typeof e.data !== 'string' || e.data.length > 80000) return;
+      try {
+        const msg = JSON.parse(e.data);
+        if (msg && msg.type === 'cursor') {
+          if (msg.cursor === null) {
+            if (remoteCursor) {
+              remoteCursor = { ...remoteCursor, visible: false };
+              renderLayout();
+            }
+          } else if (validCursor(msg.cursor)) {
+            if (!remoteCursor || remoteCursor.png !== msg.cursor.png) {
+              cursorImage.src = 'data:image/png;base64,' + msg.cursor.png;
+            }
+            remoteCursor = msg.cursor;
+            renderLayout();
+          }
+        }
+      } catch {}
+    };
+
+    const remoteStream = new MediaStream();
     current.addTransceiver('video', { direction: 'recvonly' });
+    current.addTransceiver('audio', { direction: 'recvonly' });
+
     current.ontrack = event => {
       if (current !== peer) return;
-      const stream = event.streams[0] || new MediaStream([event.track]);
-      video.onplaying = () => {
-        if (current === peer && video.srcObject === stream) state = 'playing';
-      };
-      video.srcObject = stream;
+      const incoming = event.streams && event.streams[0];
+      if (incoming) {
+        for (const track of incoming.getTracks()) {
+          if (!remoteStream.getTracks().some(t => t.id === track.id)) remoteStream.addTrack(track);
+        }
+      } else if (event.track && !remoteStream.getTracks().some(t => t.id === event.track.id)) {
+        remoteStream.addTrack(event.track);
+      }
+      if (video.srcObject !== remoteStream) {
+        // Start muted first so autoplay never stalls video; unmute after playback starts if requested.
+        video.muted = true;
+        video.onplaying = () => {
+          if (current !== peer || video.srcObject !== remoteStream) return;
+          markVideoPlaying(current);
+          if (!audioMuted) {
+            video.muted = false;
+            video.play().catch(() => { video.muted = true; });
+          }
+        };
+        video.srcObject = remoteStream;
+      }
+      video.play().then(() => {
+        if (current === peer && video.readyState >= 2 && video.videoWidth > 0) {
+          markVideoPlaying(current);
+          if (!audioMuted) {
+            video.muted = false;
+            video.play().catch(() => { video.muted = true; });
+          }
+        }
+      }).catch(() => {});
     };
+
+    frameCheckTimer = setInterval(() => {
+      if (current !== peer) return;
+      if (!videoPresented && video.srcObject && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+        markVideoPlaying(current);
+      }
+    }, 200);
+
     current.onconnectionstatechange = () => {
-      if (current === peer && ['failed', 'disconnected', 'closed'].includes(current.connectionState)) state = 'failed';
+      if (current !== peer) return;
+      if (current.connectionState === 'failed' || current.connectionState === 'closed') {
+        state = 'failed';
+      }
     };
+
+    statsTimer = setInterval(() => { sampleStats(current); }, 1000);
+
     let published = false;
     const publish = () => {
       if (current !== peer || published || !current.localDescription) return;
       published = true;
       clearTimeout(offerTimer);
+      offerTimer = null;
       offer = current.localDescription.sdp;
     };
     current.onicegatheringstatechange = () => {
@@ -66,11 +596,13 @@ window.startStream = async servers => {
     if (!peer || current === peer) state = 'failed';
   }
 };
+
 window.takeOffer = () => {
   const pending = offer;
   offer = '';
   return pending;
 };
+
 window.answerStream = async sdp => {
   const current = peer;
   if (!current) return;
@@ -80,7 +612,22 @@ window.answerStream = async sdp => {
     if (current === peer) state = 'failed';
   }
 };
+
+window.sendInput = (sequence, eventsJson) => {
+  try {
+    if (!peer || !dc || peer.connectionState !== 'connected' || dc.readyState !== 'open' || dc.bufferedAmount >= 16384) {
+      return 'relay';
+    }
+    const events = JSON.parse(eventsJson);
+    dc.send(JSON.stringify({ sequence, events }));
+    return 'sent';
+  } catch {
+    return 'relay';
+  }
+};
+
 window.streamState = () => state;
+window.readStats = () => JSON.stringify(latestStats);
 </script>
 </body>
 </html>

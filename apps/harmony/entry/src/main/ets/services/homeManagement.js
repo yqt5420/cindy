@@ -1,4 +1,4 @@
-import { HomeDrawerReads } from './homeDrawer';
+import { HomeDrawerReads, buildUsageDashboard, extractModelQuotas } from './homeDrawer';
 import { openControllerLink } from './controllerLink';
 import util from '@ohos.util';
 import { directoryUrl, request, patchSelfName } from './platform';
@@ -29,6 +29,52 @@ const formatRunTime = (value, locale) => {
   return typeof value === 'string' ? value : '';
 };
 export const offlinePreviewCount = DEVICE_MANAGEMENT_OFFLINE_PREVIEW_COUNT;
+
+function toTimestampMs(value) {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return value < 1e12 ? value * 1000 : value;
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return 0;
+}
+
+function formatRelSpan(diffMs, isZh) {
+  const abs = Math.abs(diffMs);
+  if (abs < 60000) return isZh ? '刚刚' : 'just now';
+  if (abs < 3600000) {
+    const mins = Math.max(1, Math.round(abs / 60000));
+    return isZh ? `${mins} 分钟` : `${mins}m`;
+  }
+  if (abs < 86400000) {
+    const hours = Math.max(1, Math.round(abs / 3600000));
+    return isZh ? `${hours} 小时` : `${hours}h`;
+  }
+  const days = Math.max(1, Math.round(abs / 86400000));
+  return isZh ? `${days} 天` : `${days}d`;
+}
+
+function formatScheduleTiming(schedule, locale) {
+  const isZh = !locale || /^zh/i.test(locale);
+  const now = Date.now();
+  const lastMs = toTimestampMs(schedule.lastFiredAt);
+  const nextMs = toTimestampMs(schedule.nextFireAt);
+  const parts = [];
+  if (lastMs > 0) {
+    const ago = now - lastMs;
+    if (ago < 60000) parts.push(isZh ? '上次 刚刚' : 'Last just now');
+    else parts.push(isZh ? `上次 ${formatRelSpan(ago, true)}前` : `Last ${formatRelSpan(ago, false)} ago`);
+  }
+  if (schedule.status === 'active' && nextMs > now) {
+    parts.push(isZh ? `${formatRelSpan(nextMs - now, true)}后` : `in ${formatRelSpan(nextMs - now, false)}`);
+  } else if (schedule.status === 'paused') {
+    parts.push(isZh ? '已暂停' : 'Paused');
+  }
+  if (parts.length) return parts.join(' · ');
+  return schedule.cronExpr || (isZh ? '尚未运行' : 'Not run yet');
+}
 
 function directoryLanguage(locale = '') {
   const tag = locale.replace(/_/g, '-');
@@ -113,6 +159,7 @@ class ManagementView {
   async directory() {
     const roster = await this.readDirectory();
     const now = Date.now(), locale = this.app.locale || 'zh-CN';
+    const isZh = /^zh/i.test(locale);
     const label = (key, values) => managementText(locale, key, values);
     const localizer = {
       translate: (key, fallback, values) => label(key.replace('devices.presentation.deviceList.', ''), values) || fallback,
@@ -122,13 +169,44 @@ class ManagementView {
     const computers = toDeviceListItems(roster, now, revoked, localizer);
     const sections = buildDeviceManagementSections(computers);
     const computerIds = new Set(computers.map(item => item.device.deviceId));
+    const linkMap = new Map();
+    try {
+      const snaps = typeof this.client?.getPeerLinkSnapshots === 'function' ? this.client.getPeerLinkSnapshots() : [];
+      for (const s of snaps || []) {
+        if (s?.deviceId && s.open) linkMap.set(s.deviceId, s);
+      }
+    } catch { /* optional link telemetry */ }
     const present = (item, section) => {
       const d = item.device, unknown = label('unknown'), info = d.deviceInfo || {};
       const title = deviceDisplayName(d.deviceId, d.name, section === 'other' ? label('unknown') : label('unnamed'), roster);
       const result = row(d.deviceId, title, d.platform || '', this.deviceActions(d));
       const status = section === 'other' && d.online && !d.isSelf ? label('currentlyOnline') : item.statusLabel;
-      result.device = { section, rawName: d.name, ready: item.canOpen, status,
+      const snap = d.online ? linkMap.get(d.deviceId) : undefined;
+      const relayFallbackRtt = d.online && typeof this.client?.getRelayRttMs === 'function' ? this.client.getRelayRttMs() : null;
+      const path = !d.online ? 'offline' : snap ? (snap.path === 'direct' ? 'direct' : 'relay') : 'relay';
+      const rawRtt = snap && typeof snap.rttMs === 'number' && Number.isFinite(snap.rttMs) && snap.rttMs >= 0
+        ? snap.rttMs : (typeof relayFallbackRtt === 'number' && Number.isFinite(relayFallbackRtt) && relayFallbackRtt >= 0 ? relayFallbackRtt : null);
+      const rttMs = rawRtt !== null ? Math.round(rawRtt) : -1;
+      const bars = rttMs < 0 ? 0 : rttMs <= 40 ? 4 : rttMs <= 100 ? 3 : rttMs <= 220 ? 2 : 1;
+      const pathLabel = path === 'offline' ? (isZh ? '离线' : 'Offline')
+        : path === 'direct' ? (isZh ? '直连' : 'Direct')
+        : (isZh ? 'E2EE 中继' : 'E2EE Relay');
+      const transportLabel = !d.online ? ''
+        : path === 'direct' ? 'WebRTC'
+        : (isZh ? '对端中继' : 'Peer Relay');
+      const qualityLabel = bars === 4 ? (isZh ? '极佳' : 'Excellent')
+        : bars === 3 ? (isZh ? '良好' : 'Good')
+        : bars === 2 ? (isZh ? '一般' : 'Fair')
+        : bars === 1 ? (isZh ? '较慢' : 'Slow') : '';
+      const platLabel = d.platform ? platformLabel(d.platform) : (isZh ? '电脑' : 'Computer');
+      result.device = { section, rawName: d.name, ready: item.canOpen, online: !!d.online, isSelf: !!d.isSelf, status,
         subtitle: section === 'other' && (d.online || d.isSelf) ? status : deviceManagementStatusText(item),
+        platformRaw: d.platform || '', platformLabel: platLabel,
+        modelLabel: String(info.modelLabel || '').trim(), osVersion: String(info.osVersion || '').trim(),
+        cpuLabel: String(info.cpuLabel || '').trim(), memoryGb: Number(info.memoryGb || 0),
+        appVersion: String(d.appVersion || '').trim(),
+        lastSeenText: !d.online && item.state === 'offline' ? String(item.statusDetail || '') : '',
+        path, pathLabel, transportLabel, rttMs, bars, qualityLabel,
         fields: Object.entries({ name: d.name || title, status, platform: d.platform && platformLabel(d.platform),
           model: info.modelLabel, systemVersion: info.osVersion, appVersion: d.appVersion, cpu: info.cpuLabel,
           memory: info.memoryGb ? info.memoryGb + ' GB' : '', lastSeen: d.online ? label('currentlyOnline') :
@@ -211,16 +289,88 @@ class ManagementView {
     try {
       const raw = await this.peerOn(hostId, 'maker:machine:status', []);
       if (!raw || typeof raw !== 'object') return null;
+      const memTotalBytes = typeof raw.memory?.totalBytes === 'number' ? raw.memory.totalBytes : 0;
+      const memAvailBytes = typeof raw.memory?.availableBytes === 'number' ? raw.memory.availableBytes : -1;
+      const diskTotalBytes = typeof raw.disk?.totalBytes === 'number' ? raw.disk.totalBytes : 0;
+      const diskFreeBytes = typeof raw.disk?.freeBytes === 'number' ? raw.disk.freeBytes : -1;
       return {
         cpuPercent: typeof raw.cpu?.busyPercent === 'number' ? Math.round(raw.cpu.busyPercent) : -1,
-        memTotalGb: typeof raw.memory?.totalBytes === 'number' ? Math.round(raw.memory.totalBytes / 1073741824) : 0,
-        memAvailGb: typeof raw.memory?.availableBytes === 'number' ? Math.round(raw.memory.availableBytes / 1073741824) : -1,
-        diskFreeGb: typeof raw.disk?.freeBytes === 'number' ? Math.round(raw.disk.freeBytes / 1073741824) : -1,
+        cpuCores: typeof raw.cpu?.logicalCores === 'number' ? raw.cpu.logicalCores : 0,
+        loadAvg1m: typeof raw.cpu?.loadAverage1m === 'number' && Number.isFinite(raw.cpu.loadAverage1m)
+          ? Math.round(raw.cpu.loadAverage1m * 10) / 10 : -1,
+        memTotalGb: memTotalBytes > 0 ? Math.round((memTotalBytes / 1073741824) * 10) / 10 : 0,
+        memAvailGb: memAvailBytes >= 0 ? Math.round((memAvailBytes / 1073741824) * 10) / 10 : -1,
+        memUsedPercent: memTotalBytes > 0 && memAvailBytes >= 0
+          ? Math.max(0, Math.min(100, Math.round(((memTotalBytes - memAvailBytes) / memTotalBytes) * 100))) : -1,
+        diskTotalGb: diskTotalBytes > 0 ? Math.round((diskTotalBytes / 1073741824) * 10) / 10 : 0,
+        diskFreeGb: diskFreeBytes >= 0 ? Math.round((diskFreeBytes / 1073741824) * 10) / 10 : -1,
+        diskUsedPercent: diskTotalBytes > 0 && diskFreeBytes >= 0
+          ? Math.max(0, Math.min(100, Math.round(((diskTotalBytes - diskFreeBytes) / diskTotalBytes) * 100))) : -1,
         runningTasks: typeof raw.runningTasks === 'number' ? raw.runningTasks : -1,
+        onBattery: typeof raw.onBattery === 'boolean' ? raw.onBattery : null,
+        idleSeconds: typeof raw.idleSeconds === 'number' && Number.isFinite(raw.idleSeconds) ? Math.max(0, Math.floor(raw.idleSeconds)) : -1,
       };
     } catch {
       return null;
     }
+  }
+  async probeDeviceLive(hostId) {
+    const isZh = /^zh/i.test(this.app.locale || 'zh-CN');
+    const t0 = Date.now();
+    const info = await this.deviceMachineStatus(hostId);
+    const measuredRtt = Math.max(1, Date.now() - t0);
+    let snap;
+    try {
+      const snaps = typeof this.client?.getPeerLinkSnapshots === 'function' ? this.client.getPeerLinkSnapshots() : [];
+      snap = (snaps || []).find(s => s?.deviceId === hostId && s.open);
+    } catch {}
+    const relayRtt = typeof this.client?.getRelayRttMs === 'function' ? this.client.getRelayRttMs() : null;
+    const path = snap?.path === 'direct' ? 'direct' : 'relay';
+    const rawRtt = snap && typeof snap.rttMs === 'number' && Number.isFinite(snap.rttMs) && snap.rttMs >= 0
+      ? snap.rttMs
+      : (info ? measuredRtt : (typeof relayRtt === 'number' && Number.isFinite(relayRtt) && relayRtt >= 0 ? relayRtt : null));
+    const rttMs = rawRtt !== null ? Math.round(rawRtt) : -1;
+    const bars = rttMs < 0 ? 0 : rttMs <= 40 ? 4 : rttMs <= 100 ? 3 : rttMs <= 220 ? 2 : 1;
+    const pathLabel = path === 'direct' ? (isZh ? '直连' : 'Direct') : (isZh ? 'E2EE 中继' : 'E2EE Relay');
+    const transportLabel = path === 'direct' ? 'WebRTC' : (isZh ? '对端中继' : 'Peer Relay');
+    const qualityLabel = bars === 4 ? (isZh ? '极佳' : 'Excellent')
+      : bars === 3 ? (isZh ? '良好' : 'Good')
+      : bars === 2 ? (isZh ? '一般' : 'Fair')
+      : bars === 1 ? (isZh ? '较慢' : 'Slow') : '';
+
+    const parts = [];
+    if (info && info.runningTasks >= 0) {
+      parts.push(info.runningTasks === 0
+        ? (isZh ? '空闲就绪' : 'Idle')
+        : (isZh ? `${info.runningTasks} 个任务运行中` : `${info.runningTasks} running`));
+    }
+    if (info && info.idleSeconds >= 0) {
+      if (info.idleSeconds < 60) parts.push(isZh ? '正在使用' : 'Active');
+      else if (info.idleSeconds < 3600) {
+        const m = Math.floor(info.idleSeconds / 60);
+        parts.push(isZh ? `${m} 分钟未操作` : `Idle ${m}m`);
+      } else {
+        const h = Math.floor(info.idleSeconds / 3600);
+        parts.push(isZh ? `${h} 小时未操作` : `Idle ${h}h`);
+      }
+    }
+    let alert = '';
+    if (info) {
+      if (info.diskUsedPercent >= 90) alert = `${isZh ? '磁盘' : 'Disk'} ${info.diskUsedPercent}%`;
+      else if (info.memUsedPercent >= 85) alert = `${isZh ? '内存' : 'Memory'} ${info.memUsedPercent}%`;
+      else if (info.cpuPercent >= 85) alert = `CPU ${info.cpuPercent}%`;
+    }
+    return {
+      headline: parts.join(' · '),
+      onBattery: info?.onBattery === true,
+      alert,
+      path,
+      pathLabel,
+      transportLabel,
+      rttMs,
+      bars,
+      qualityLabel,
+    };
   }
   async listSessionImports(hostId, force = false) {
     try {
@@ -305,6 +455,12 @@ class ManagementView {
     return result?.ok && snapshot?.version === 1 && Array.isArray(snapshot.usage?.daily) &&
       Array.isArray(snapshot.usage.days) ? snapshot : null;
   }
+  async usageDashboard(hostName = '') {
+    const snapshot = await this.usageSnapshot();
+    if (!snapshot) return null;
+    const label = hostName || this.app.state.devices?.find(d => d.id === this.host)?.title || this.host;
+    return buildUsageDashboard(snapshot, this.host, label, this.app.locale || 'zh-CN');
+  }
   async hasUnreadPlugins() {
     const result = await this.peer('maker:remote-resources:list', [{ collectionId: 'plugins', client: this.descriptor, limit: 200 }]);
     return Array.isArray(result?.items) && result.items.some(item =>
@@ -342,9 +498,15 @@ class ManagementView {
     if (this.kind === 'schedules') {
       const schedules = normalizeScheduleList(await this.peer('maker:schedule:list', [null, { summaryOnly: true }]));
       this.rows = new Map(schedules.map((s) => [s.id, s]));
-      return schedules.map((s) =>
-        row(s.id, s.name, s.status, ['history', 'edit', 'run', s.status === 'paused' ? 'resume' : 'pause', 'delete']),
-      );
+      return schedules.map((s) => ({
+        ...row(s.id, s.name, s.status, ['history', 'edit', 'run', s.status === 'paused' ? 'resume' : 'pause', 'delete']),
+        schedule: {
+          status: s.status,
+          subtitle: formatScheduleTiming(s, this.app.locale),
+          recurring: s.recurring !== false,
+          cronExpr: String(s.cronExpr || ''),
+        },
+      }));
     }
     if (this.kind === 'plugins') {
       this.plugins ??= createPluginManagementClient({
@@ -368,22 +530,62 @@ class ManagementView {
       });
       if ((await this.plugins.capability()) !== 'supported') throw feedbackError('action_unavailable');
       this.snapshot = await this.plugins.snapshot();
+      const remoteMeta = new Map();
+      try {
+        const res = await this.peer('maker:remote-resources:list', [{ collectionId: 'plugins', client: this.descriptor, limit: 200 }]);
+        for (const item of res?.items || []) {
+          const rid = item?.ref?.id;
+          if (!rid) continue;
+          const avatarVal = item?.display?.avatar?.value || '';
+          const desc = text(item?.display?.preview, this.app.locale) || text(item?.display?.subtitle, this.app.locale) || '';
+          remoteMeta.set(rid, {
+            title: text(item?.display?.title, this.app.locale) || '',
+            iconUrl: typeof avatarVal === 'string' && /^data:image\//.test(avatarVal) ? avatarVal : '',
+            description: desc,
+          });
+        }
+      } catch { /* fallback to manifest metadata */ }
       return [
-        ...this.snapshot.ghosts.map((g) =>
-          row(
-            'installed:' + g.instanceKey,
-            g.manifest.name,
-            g.manifest.version,
-            g.builtin ? [g.enabled ? 'disable' : 'enable'] : [g.enabled ? 'disable' : 'enable', 'uninstall'],
-          ),
-        ),
+        ...this.snapshot.ghosts.map((g) => {
+          const meta = remoteMeta.get(g.instanceKey) || remoteMeta.get(g.manifest?.id);
+          const iconUrl = (typeof g.iconDataUrl === 'string' && g.iconDataUrl) || meta?.iconUrl || '';
+          const description = meta?.description || String(g.manifest?.description || '');
+          return {
+            ...row(
+              'installed:' + g.instanceKey,
+              meta?.title || g.manifest.name,
+              g.manifest.version,
+              g.builtin ? [g.enabled ? 'disable' : 'enable'] : [g.enabled ? 'disable' : 'enable', 'uninstall'],
+            ),
+            plugin: {
+              installed: true,
+              enabled: !!g.enabled,
+              builtin: !!g.builtin,
+              version: String(g.manifest?.version || ''),
+              description,
+              iconUrl,
+              installState: 'installed',
+              author: String(g.manifest?.author || ''),
+            },
+          };
+        }),
         ...this.snapshot.market.items
           .filter((m) => ['not-installed', 'update-available'].includes(m.installState))
-          .map((m) =>
-            row('market:' + m.pluginId, m.name, m.version, [
+          .map((m) => ({
+            ...row('market:' + m.pluginId, m.name, m.version, [
               m.installState === 'update-available' ? 'update' : 'install',
             ]),
-          ),
+            plugin: {
+              installed: false,
+              enabled: false,
+              builtin: false,
+              version: String(m.version || ''),
+              description: String(m.description || ''),
+              iconUrl: String(m.icon?.url || ''),
+              installState: String(m.installState || 'not-installed'),
+              author: String(m.author || ''),
+            },
+          })),
       ];
     }
     const raw = await this.peer('maker:remote-resources:manifest', [{ client: this.descriptor }]);
@@ -446,7 +648,8 @@ class ManagementView {
       throw feedbackError('schedule_uncertain');
     }
     const defaults = await this.peer('maker:get-new-maker-defaults', ['codex']);
-    const agentKind = defaults.selectedAgentKind || 'codex';
+    const agentKind = ['codex', 'claude-code', 'pi'].includes(defaults.selectedAgentKind)
+      ? defaults.selectedAgentKind : defaults.selectedAgentKind === 'cc' ? 'claude-code' : 'codex';
     let desktop = true;
     try {
       const capabilities = await this.peer('maker:get-capabilities', [agentKind], undefined, 4_000);

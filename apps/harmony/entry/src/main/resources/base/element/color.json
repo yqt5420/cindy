@@ -1,6 +1,9 @@
 {
   "color": [
     { "name": "group_mention_text", "value": "#1D4ED8" },
+    { "name": "group_mention_self_bg", "value": "#3463B1" },
+    { "name": "group_mention_self_fg", "value": "#FFFFFF" },
+    { "name": "group_mention_all_bg", "value": "#263463B1" },
     {
       "name": "splash",
       "value": "#FFFFFF"
@@ -20,6 +23,30 @@
     {
       "name": "chat_code_surface",
       "value": "#F1F1EC"
+    },
+    {
+      "name": "syntax_keyword",
+      "value": "#D73A49"
+    },
+    {
+      "name": "syntax_string",
+      "value": "#032F62"
+    },
+    {
+      "name": "syntax_comment",
+      "value": "#6A737D"
+    },
+    {
+      "name": "syntax_number",
+      "value": "#005CC5"
+    },
+    {
+      "name": "syntax_function",
+      "value": "#6F42C1"
+    },
+    {
+      "name": "syntax_property",
+      "value": "#005CC5"
     },
     {
       "name": "ink",
@@ -168,6 +195,21 @@
     {
       "name": "buddy_external_surface",
       "value": "#241D4ED8"
-    }
+    },
+    { "name": "glass_surface", "value": "#99FFFFFF" },
+    { "name": "glass_surface_strong", "value": "#BDFFFFFF" },
+    { "name": "glass_header_tint", "value": "#ADF9F9F6" },
+    { "name": "glass_rim", "value": "#22000000" },
+    { "name": "glass_rim_soft", "value": "#14000000" },
+    { "name": "glass_inner_chip", "value": "#12000000" },
+    { "name": "glass_shadow", "value": "#11000000" },
+    { "name": "glass_edge_top_fade", "value": "#E0F9F9F6" },
+    { "name": "glass_edge_bottom_fade", "value": "#E6F9F9F6" },
+    { "name": "glass_edge_fade_clear", "value": "#00F9F9F6" },
+    { "name": "glass_thinking_bg", "value": "#D8FFF4EC" },
+    { "name": "glass_thinking_rim", "value": "#52EA6B17" },
+    { "name": "glass_thinking_shadow", "value": "#24EA6B17" },
+    { "name": "user_bubble_surface", "value": "#EFEFEA" },
+    { "name": "user_bubble_rim", "value": "#16000000" }
   ]
 }

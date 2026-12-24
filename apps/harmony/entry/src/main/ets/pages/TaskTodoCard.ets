@@ -1,5 +1,7 @@
 import { Row as HistoryRow, TodoStep } from '../services/workspace';
 import { MessageActionGlyph } from './CompanionMessageActions';
+import { DisclosureChevron } from './Controls';
+import { disclosureTransition } from './Motion';
 
 @Component
 export struct TaskTodoCard {
@@ -35,8 +37,7 @@ export struct TaskTodoCard {
     Column() {
       Button({ type: ButtonType.Normal }) {
         Row({ space: 8 }) {
-          SymbolGlyph(this.item.expanded ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
-            .fontSize(14).fontColor([$r('app.color.muted')])
+          DisclosureChevron({ expanded: !!this.item.expanded, glyphSize: 14, boxSize: 20 })
           MessageActionGlyph({ icon: $r('app.media.task_list_todo'), glyphSize: 16, tint: $r('app.color.ink') })
           Text(this.item.title).fontSize(13 * this.uiScale).fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.muted')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
@@ -60,6 +61,7 @@ export struct TaskTodoCard {
               .accessibilityText(step.content).accessibilityDescription(this.statusLabel(step.status))
           }, (step: TodoStep, index: number) => JSON.stringify([index, step.status, step.content]))
         }.width('100%').padding({ left: 12, right: 12, bottom: 12 })
+          .transition(disclosureTransition())
       }
     }.width('100%').backgroundColor($r('app.color.chat_code_surface')).borderRadius(12)
       .borderWidth('1px').borderColor($r('app.color.line')).clip(true)

@@ -1337,6 +1337,14 @@
       "value": "El ordenador necesita permiso para grabar la pantalla"
     },
     {
+      "name": "task_desktop_lock_screen_required",
+      "value": "Windows está bloqueado y el control de la pantalla de bloqueo no está disponible. Desbloquea el equipo y revisa esta opción en Cindy. Si reiniciaste o actualizaste Cindy, vuelve a autorizarla."
+    },
+    {
+      "name": "task_desktop_frame_timeout",
+      "value": "Se agotó el tiempo de espera de la imagen. Vuelve a conectarte."
+    },
+    {
       "name": "task_desktop_busy",
       "value": "Otro dispositivo está viendo este ordenador"
     },
@@ -3863,6 +3871,18 @@
     {
       "name": "off",
       "value": "Desactivado"
+    },
+    {
+      "name": "settings_chat_snow",
+      "value": "Nieve en los chats"
+    },
+    {
+      "name": "settings_chat_snow_save_failed",
+      "value": "No se pudo guardar el ajuste de nieve. Inténtalo de nuevo."
+    },
+    {
+      "name": "winter_cat_label",
+      "value": "Gato negro"
     }
   ]
 }

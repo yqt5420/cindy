@@ -1,4 +1,4 @@
-import { isSubagentResultError, groupWorkRuns, isDeliveryProseText, formatDuration, projectHistoryWorkLines, formatToolRowText, englishTool, TOOL_ROW_VERB_I18N_KEY, INTENT_ROW_VERB_KEY } from './protocol.generated';
+import { isSubagentResultError, groupWorkRuns, isDeliveryProseText, formatDuration, projectHistoryWorkLines, formatToolRowText, englishTool, TOOL_ROW_VERB_I18N_KEY, INTENT_ROW_VERB_KEY, collectMobileMarkdownImages, classifyChatPathLinkTarget, normalizeImageUrlScheme } from './protocol.generated';
 import { findMessageTodoInsertions, summarizeTodoCardPresentation } from './protocol.generated';
 import { buildMessageToolResultPairing, describeToolUse, formatPayloadToolUseSummary, isToolResultFailureLike,
   parseMessageToolUse, projectWorkActivities } from './protocol.generated';
@@ -237,24 +237,119 @@ function taskPlanRows(rows, toggled) {
   });
 }
 
+function mediaDedupeKey(url) {
+  if (typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  if (/^xdt-file:\/\//i.test(trimmed)) {
+    const target = classifyChatPathLinkTarget(trimmed);
+    if (target?.href) return 'file:' + target.href.replace(/\\/g, '/').toLowerCase();
+  }
+  return normalizeImageUrlScheme(trimmed).split(/[?#]/, 1)[0];
+}
+
+function collectNestedToolMedia(list) {
+  const collected = [];
+  const visit = (rows) => {
+    for (const row of rows || []) {
+      if (!row) continue;
+      if (Array.isArray(row.toolMedia) && row.toolMedia.length) {
+        for (const item of row.toolMedia) collected.push({ item, createdAt: row.createdAt || '' });
+      }
+      if (row.rangeKey && Array.isArray(row.rangeRows)) visit(row.rangeRows);
+      if (Array.isArray(row.agentRows)) visit(row.agentRows);
+      if (Array.isArray(row.children)) visit(row.children);
+    }
+  };
+  visit(list);
+  return collected;
+}
+
+function collectTurnMarkdownImageKeys(items) {
+  const keys = new Set();
+  const scanRow = (row) => {
+    if (!row) return;
+    if (row.role === 'assistant') {
+      const text = row.messageText ?? row.title ?? '';
+      for (const img of collectMobileMarkdownImages(text)) {
+        const key = mediaDedupeKey(img.url);
+        if (key) keys.add(key);
+        const target = classifyChatPathLinkTarget(img.url);
+        if (target?.href) keys.add('file:' + target.href.replace(/\\/g, '/').toLowerCase());
+      }
+    }
+    if (Array.isArray(row.children)) row.children.forEach(scanRow);
+  };
+  items.forEach(scanRow);
+  return keys;
+}
+
 export function taskWorkRows(rows, running, open, locale, hasOlder) {
   const entries = taskPlanRows(agentCards(rows, running), open);
-  return groupWorkRuns(entries, running, adapter).flatMap(row => {
-    if (!row.children) return [row];
-    if (!row.children.some(child => activity(child) || child.commentary)) return row.children;
-    const old = open.size && row.children.find(child => open.has('work:' + child.id));
-    const expanded = open.has(row.id) || !!old;
-    if (old && 'work:' + old.id !== row.id) { open.delete('work:' + old.id); open.add(row.id); }
-    const ranges = row.children.filter(child => child.rangeKey);
-    const partial = hasOlder && !ranges.length && row.children.includes(rows[0]);
-    const nested = !row.running && row.children.some(answer);
-    const requested = nested ? [] : ranges;
-    const details = expanded ? expandedRound(row.children, open, row.running, locale) : [];
-    const waiting = requested.some(child => !child.rangeReady);
-    const workLines = row.running && (!expanded || (waiting && !details.length)) ? livePreview(row, locale) : undefined;
-    return [{ id: row.id, role: row.role, title: partial ? '' : row.title, startedAt: partial ? undefined : row.startedAt,
-      running: row.running, expanded, workLines, searchChildren: expanded ? undefined : unpack(row.children), rangeKeys: requested.map(child => child.rangeKey),
-      pendingDetails: expanded && requested.some(child => !child.rangeReady), detailError: expanded && requested.some(child => child.rangeError) },
-      ...details];
-  }).flatMap(row => revealAgent(row, open));
+  const grouped = groupWorkRuns(entries, running, adapter);
+  // Partition grouped items into user turns so tool-produced images already embedded in an
+  // assistant Markdown reply within the same turn are not rendered twice.
+  const turns = [];
+  let currentTurn = [];
+  for (const row of grouped) {
+    if (row.role === 'user' && !row.steer && currentTurn.length) {
+      turns.push(currentTurn);
+      currentTurn = [];
+    }
+    currentTurn.push(row);
+  }
+  if (currentTurn.length) turns.push(currentTurn);
+
+  const output = [];
+  for (const turn of turns) {
+    const emittedKeys = collectTurnMarkdownImageKeys(turn);
+    const takeToolMedia = (sourceList) => {
+      const list = [];
+      let createdAt = '';
+      for (const { item, createdAt: ts } of collectNestedToolMedia(sourceList)) {
+        const key = mediaDedupeKey(item.path);
+        if (!key || emittedKeys.has(key)) continue;
+        emittedKeys.add(key);
+        list.push(item);
+        if (ts) createdAt = ts;
+      }
+      return { list, createdAt };
+    };
+    for (const row of turn) {
+      if (!row.children) {
+        const mediaOut = (row.role === 'tool_result' || row.role === 'subagent') ? takeToolMedia([row]) : { list: [], createdAt: '' };
+        output.push(row);
+        if (mediaOut.list.length) {
+          output.push({ id: 'tool-media:' + row.id, role: 'tool_media', title: '', createdAt: mediaOut.createdAt || row.createdAt || '', media: mediaOut.list });
+        }
+        continue;
+      }
+      const mediaOut = takeToolMedia(row.children);
+      if (!row.children.some(child => activity(child) || child.commentary)) {
+        output.push(...row.children);
+        if (mediaOut.list.length) {
+          output.push({ id: 'tool-media:' + row.id, role: 'tool_media', title: '', createdAt: mediaOut.createdAt || '', media: mediaOut.list });
+        }
+        continue;
+      }
+      const old = open.size && row.children.find(child => open.has('work:' + child.id));
+      const expanded = open.has(row.id) || !!old;
+      if (old && 'work:' + old.id !== row.id) { open.delete('work:' + old.id); open.add(row.id); }
+      const ranges = row.children.filter(child => child.rangeKey);
+      const partial = hasOlder && !ranges.length && row.children.includes(rows[0]);
+      const nested = !row.running && row.children.some(answer);
+      const requested = nested ? [] : ranges;
+      const details = expanded ? expandedRound(row.children, open, row.running, locale) : [];
+      const waiting = requested.some(child => !child.rangeReady);
+      const workLines = row.running && (!expanded || (waiting && !details.length)) ? livePreview(row, locale) : undefined;
+      output.push({ id: row.id, role: row.role, title: partial ? '' : row.title, startedAt: partial ? undefined : row.startedAt,
+        running: row.running, expanded, workLines, searchChildren: expanded ? undefined : unpack(row.children), rangeKeys: requested.map(child => child.rangeKey),
+        pendingDetails: expanded && requested.some(child => !child.rangeReady), detailError: expanded && requested.some(child => child.rangeError) },
+        ...details);
+      if (mediaOut.list.length) {
+        output.push({ id: 'tool-media:' + row.id, role: 'tool_media', title: '', createdAt: mediaOut.createdAt || '', media: mediaOut.list });
+      }
+    }
+  }
+  return output.flatMap(row => revealAgent(row, open));
 }

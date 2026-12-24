@@ -7,11 +7,14 @@ export struct AccountAvatar {
   @Prop image:string='';
   @Prop diameter:number=40;
   @Prop monochrome:boolean=false;
+  @Prop surface:Resource=$r('app.color.chip');
+  @Prop boldInitial:boolean=false;
   @State private failed:string='';
   build(){
     Stack(){
       Text(Array.from(this.name.trim())[0]?.toLocaleUpperCase()||'C')
         .fontSize(this.diameter*0.45*this.uiScale)
+        .fontWeight(this.boldInitial ? 600 : FontWeight.Normal)
         .fontColor(this.monochrome ? $r('app.color.muted') : $r('app.color.ink'))
       if(this.image && this.image!==this.failed) {
         ForEach([this.image],(url:string)=>{
@@ -20,7 +23,7 @@ export struct AccountAvatar {
             .onError(()=>{if(this.image===url)this.failed=url;})
         },(url:string)=>url)
       }
-    }.width(this.diameter).height(this.diameter).borderRadius(this.diameter/2).clip(true).backgroundColor($r('app.color.chip')).accessibilityLevel('no-hide-descendants')
+    }.width(this.diameter).height(this.diameter).borderRadius(this.diameter/2).clip(true).backgroundColor(this.surface).accessibilityLevel('no-hide-descendants')
   }
 }
 
@@ -63,7 +66,7 @@ export struct AccountSwitcher {
       List(){
         ListItem(){this.accountRow('',this.name,true)}
         ForEach(this.saved,(a:Account)=>{ListItem(){this.accountRow(a.id,a.title,false)}},(a:Account)=>JSON.stringify([a.id,a.title]))
-      }.id('management-list').scrollBar(BarState.Auto).layoutWeight(1).width('100%')
+      }.id('account-switcher-list').edgeEffect(EdgeEffect.Spring).scrollBar(BarState.Auto).layoutWeight(1).width('100%')
       Button($r('app.string.manage_account_add'),{type:ButtonType.Capsule})
         .id('management-account-add').width('100%').constraintSize({minHeight:44}).fontSize(15*this.uiScale)
         .fontColor($r('app.color.ink')).backgroundColor($r('app.color.chip')).enabled(!this.busy).onClick(()=>this.select())

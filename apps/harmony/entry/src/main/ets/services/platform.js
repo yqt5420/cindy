@@ -119,25 +119,98 @@ export async function deviceIdentity(context) {
 export function createSocket(url, headers) {
   const socket = webSocket.createWebSocket();
   const handlers = new Map();
-  const emit = (name, ...args) => (handlers.get(name) || []).forEach(fn => fn(...args));
+  const emit = (name, ...args) => {
+    for (const fn of (handlers.get(name) || []).slice()) {
+      try { fn(...args); } catch { /* Listener errors must not break socket teardown. */ }
+    }
+  };
   let closed = false;
+  let errorCloseTimer = null;
+  let decoder = null;
+  const detach = () => {
+    try { socket.off('open'); } catch {}
+    try { socket.off('message'); } catch {}
+    try { socket.off('close'); } catch {}
+    try { socket.off('error'); } catch {}
+  };
   const finish = (code, reason) => {
     if (closed) return;
     closed = true;
-    emit('close', code, reason);
+    if (errorCloseTimer) { clearTimeout(errorCloseTimer); errorCloseTimer = null; }
+    detach();
+    emit('close', typeof code === 'number' ? code : 1006, typeof reason === 'string' ? reason : '');
   };
-  socket.on('open', () => emit('open'));
-  socket.on('message', (_, data) => { if (typeof data === 'string') emit('message', data); });
-  socket.on('close', (_, result) => finish(result?.code, result?.reason));
-  socket.on('error', () => emit('error', feedbackError('relay_error')));
-  socket.connect(url, { header: headers }).catch(() => {
-    emit('error', feedbackError('relay_failed'));
-    finish(1006, 'connection failed');
+  const errorMessage = (err, fallback) => {
+    if (!err) return fallback;
+    const detail = typeof err.message === 'string' && err.message ? err.message : '';
+    const code = err.code !== undefined ? String(err.code) : '';
+    return detail && code ? `${detail} (${code})` : (detail || code || fallback);
+  };
+  socket.on('open', () => {
+    if (!closed) emit('open');
   });
+  socket.on('message', (_, data) => {
+    if (closed) return;
+    if (typeof data === 'string') {
+      emit('message', data);
+    } else if (data instanceof ArrayBuffer) {
+      try {
+        decoder ||= util.TextDecoder.create('utf-8');
+        emit('message', decoder.decodeWithStream(new Uint8Array(data)));
+      } catch { /* Ignore non-UTF8 binary frames. */ }
+    }
+  });
+  socket.on('close', (_, result) => finish(result?.code, result?.reason));
+  socket.on('error', (err) => {
+    if (closed) return;
+    const msg = errorMessage(err, 'relay socket error');
+    const wrapped = feedbackError('relay_error');
+    wrapped.message = msg;
+    emit('error', wrapped);
+    // HarmonyOS @ohos.net.webSocket can emit 'error' without a matching 'close' on TCP RST /
+    // write failure, leaving a half-open zombie socket until the 20s heartbeat watchdog fires.
+    if (!errorCloseTimer) {
+      errorCloseTimer = setTimeout(() => {
+        errorCloseTimer = null;
+        if (closed) return;
+        socket.close().catch(() => {});
+        finish(1006, msg);
+      }, 150);
+    }
+  });
+  // Defer connect to a microtask so DeviceLinkClient always attaches open/message/close/error
+  // listeners before synchronous failures can emit.
+  Promise.resolve().then(() => {
+    if (closed) return;
+    socket.connect(url, { header: headers }).catch((err) => {
+      if (closed) return;
+      const msg = errorMessage(err, 'connection failed');
+      const wrapped = feedbackError('relay_failed');
+      wrapped.message = msg;
+      emit('error', wrapped);
+      finish(1006, msg);
+    });
+  });
+  const shutdown = (code, reason) => {
+    if (closed) return;
+    closed = true;
+    if (errorCloseTimer) { clearTimeout(errorCloseTimer); errorCloseTimer = null; }
+    detach();
+    const opts = typeof code === 'number' ? { code, reason: typeof reason === 'string' ? reason : '' } : undefined;
+    (opts ? socket.close(opts) : socket.close()).catch(() => {});
+  };
   return {
     on(name, fn) { handlers.set(name, [...(handlers.get(name) || []), fn]); },
-    send(data) { socket.send(data).catch(() => socket.close().catch(() => {})); },
-    close() { socket.close().catch(() => {}); },
-    terminate() { socket.close().catch(() => {}); }
+    send(data) {
+      if (closed) return;
+      socket.send(data).catch((err) => {
+        if (closed) return;
+        const msg = errorMessage(err, 'socket send failed');
+        socket.close().catch(() => {});
+        finish(1006, msg);
+      });
+    },
+    close(code, reason) { shutdown(code, reason); },
+    terminate() { shutdown(1006, 'terminated'); }
   };
 }

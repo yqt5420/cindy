@@ -314,7 +314,7 @@ export struct TaskActionPanel {
             PillAction({label:$r('app.string.cancel'),onTap:() => this.run(async () => { await this.session!.endQueueEdit(); this.queueId = ''; })})
           }
         } else {
-          Text(row.synthetic ? $r('app.string.queue_system') : row.title).width('100%').maxLines(3).textOverflow({overflow:TextOverflow.Ellipsis}).fontColor($r('app.color.ink'))
+          Text(row.synthetic ? (row.syntheticKind === 'continue' ? $r('app.string.queue_continue_system') : $r('app.string.queue_system')) : row.title).width('100%').maxLines(3).textOverflow({overflow:TextOverflow.Ellipsis}).fontColor($r('app.color.ink'))
           if (row.detail) { Text(row.detail).fontSize(13*this.uiScale).fontColor($r('app.color.muted')) }
           if (!this.queueId) {
             Flex({wrap:FlexWrap.Wrap}) {

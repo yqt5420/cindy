@@ -205,6 +205,8 @@
     {"name": "feedback_room_server_owned", "value": "The chat service manages this group."},
     {"name": "feedback_worktree_pending", "value": "The last worktree creation was not confirmed. Clean up its unused worktree and retry? The computer preserves worktrees with changes or an attached task."},
     {"name": "feedback_guest_agent_net", "value": "This invitation requires Agent-Net. Open it in a Cindy client that supports Agent-Net."},
-    {"name": "feedback_schedule_uncertain", "value": "Creation has not been confirmed. Check the automations list before creating another."}
+    {"name": "feedback_schedule_uncertain", "value": "Creation has not been confirmed. Check the automations list before creating another."},
+    {"name": "feedback_image_input_unsupported", "value": "The current model doesn’t support image input. Switch to a vision-capable model or remove image attachments."},
+    {"name": "feedback_safety_retry_empty", "value": "Couldn’t find a previous message to retry"}
   ]
 }

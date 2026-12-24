@@ -10,6 +10,7 @@ export struct TaskQuestionHistory {
   @StorageProp('uiTypeScale') private uiScale: number = 1;
 
   @Prop writable: boolean = false;
+  @Prop isSharedTask: boolean = false;
   submit?: (drafts: FollowUpAnswer[]) => Promise<void>;
   jump?: (clientId: string) => void;
   @State private editing: boolean = false;
@@ -17,8 +18,13 @@ export struct TaskQuestionHistory {
   @State private drafts: FollowUpAnswer[] = [];
   @State private error: string = '';
 
+  private showResponder(): boolean {
+    if (!this.receipt.answered || !this.receipt.responder) return false;
+    return this.receipt.responder.kind !== 'owner' || this.isSharedTask;
+  }
+
   private hasHeader(): boolean {
-    return this.receipt.kind === 'partial' || !!(this.receipt.answered && this.receipt.responder) ||
+    return this.receipt.kind === 'partial' || this.showResponder() ||
       !!this.receipt.followUp || !!(this.jump && this.receipt.source);
   }
 
@@ -56,7 +62,7 @@ export struct TaskQuestionHistory {
       Row({ space: 8 }) {
         this.prefix('Q', false)
         Text(item.label).layoutWeight(1).fontSize(15 * this.uiScale).lineHeight(20 * this.uiScale)
-          .fontColor($r('app.color.muted')).copyOption(CopyOptions.InApp)
+          .fontColor($r('app.color.muted')).copyOption(CopyOptions.LocalDevice)
         if (index === 0 && !this.hasHeader() && this.writable && this.receipt.canFollowUp && !this.receipt.origin) { this.toggle() }
       }.width('100%').alignItems(VerticalAlign.Top)
       if (!this.receipt.origin) {
@@ -66,7 +72,7 @@ export struct TaskQuestionHistory {
           if (item.status === 'answered') {
             ForEach(item.answers, (answer: string) => {
               Text(answer).fontSize(15 * this.uiScale).lineHeight(20 * this.uiScale).fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.ink')).copyOption(CopyOptions.InApp)
+                .fontColor($r('app.color.ink')).copyOption(CopyOptions.LocalDevice)
             }, (answer: string, index: number) => index.toString())
           } else {
             Text() {
@@ -75,7 +81,7 @@ export struct TaskQuestionHistory {
               if (item.status === 'withdrawn' && this.receipt.reason) { Span(' · ' + this.receipt.reason) }
             }.fontSize(15 * this.uiScale).lineHeight(20 * this.uiScale)
               .fontStyle(item.status === 'skipped' ? FontStyle.Italic : FontStyle.Normal)
-              .fontColor(item.status === 'skipped' ? $r('app.color.faint') : $r('app.color.muted')).copyOption(CopyOptions.InApp)
+              .fontColor(item.status === 'skipped' ? $r('app.color.faint') : $r('app.color.muted')).copyOption(CopyOptions.LocalDevice)
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       }.width('100%').alignItems(VerticalAlign.Top)
@@ -98,7 +104,7 @@ export struct TaskQuestionHistory {
               .fontSize(11 * this.uiScale).fontWeight(FontWeight.Medium).fontColor($r('app.color.muted'))
               .backgroundColor($r('app.color.chip')).borderRadius(16).padding({ left: 8, right: 8, top: 2, bottom: 2 })
           }
-          if (this.receipt.answered > 0 && this.receipt.responder) {
+          if (this.showResponder() && this.receipt.responder) {
             Text(this.receipt.responder.kind === 'owner' ? $r('app.string.question_owner') :
               this.receipt.responder.displayName ? $r('app.string.question_member_named', this.receipt.responder.displayName) :
                 $r('app.string.question_member')).fontSize(12 * this.uiScale).lineHeight(18 * this.uiScale).fontColor($r('app.color.muted'))

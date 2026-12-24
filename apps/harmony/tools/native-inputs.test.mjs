@@ -366,12 +366,13 @@ test('retry an ambiguous PUT against one private object and release staging file
     '@ohos.file.fs': 'export default globalThis.mediaTest.fs;',
     '@ohos.file.fileuri': "export default {FileUri:class {name='retry.txt'}};",
     '@ohos.multimedia.cameraPicker':'export default {};', '@ohos.multimedia.camera':'export default {};',
+    '@ohos.multimedia.image':'export default globalThis.mediaTest.image || {};',
     '@ohos.file.hash': "export default {hash:async()=>'a'.repeat(64)};",
     '@ohos.util': "export default {generateRandomUUID:()=>crypto.randomUUID()};",
     '@ohos.file.picker':'export default {};','@ohos.file.photoAccessHelper':'export default globalThis.mediaTest.photos;',
     '@ohos.data.uniformTypeDescriptor':"export default {getUniformDataTypeByFilenameExtension:()=>1,getTypeDescriptor:()=>({mimeTypes:['text/plain']})};",
     '@hms.collaboration.rcp':'export default globalThis.mediaTest.rcp;',
-    './protocol.generated':"export const deviceLinkApiBaseUrl='https://test.invalid'; export const ossApiBaseUrl='https://oss.test.invalid'; export const GROUP_AVATAR_MAX_BYTES=5*1024*1024; export const uploadPublicAvatar=async()=>'https://cdn.test.invalid/a.png';",
+    './protocol.generated':"export const deviceLinkApiBaseUrl='https://test.invalid'; export const ossApiBaseUrl='https://oss.test.invalid'; export const GROUP_AVATAR_MAX_BYTES=5*1024*1024; export const uploadPublicAvatar=async()=>'https://cdn.test.invalid/a.png'; export const planUploadImageResize = (w, h) => (w > 2048 || h > 2048) ? { width: Math.round(w * (2048 / Math.max(w, h))), height: Math.round(h * (2048 / Math.max(w, h))), longEdge: 2048 } : null;",
     './media':'export const uploadedFile=(meta,key)=>({...meta,id:key});',
     './platform':'export const request=globalThis.mediaTest.presign;'
   };
@@ -510,11 +511,12 @@ test('share message screenshot stays readable within retention window and is cle
     '@ohos.file.picker': 'export default {};',
     '@ohos.multimedia.cameraPicker': 'export default {};',
     '@ohos.multimedia.camera': 'export default {};',
+    '@ohos.multimedia.image': 'export default {};',
     '@ohos.file.photoAccessHelper': 'export default {};',
     '@ohos.data.uniformTypeDescriptor': 'export default {};',
     '@hms.collaboration.rcp': 'export default {};',
     '@hms.collaboration.systemShare': 'export default globalThis.shareTest.systemShare;',
-    './protocol.generated': 'export const deviceLinkApiBaseUrl = "https://test.invalid"; export const ossApiBaseUrl = "https://oss.test.invalid"; export const GROUP_AVATAR_MAX_BYTES = 5 * 1024 * 1024; export const uploadPublicAvatar = async () => "https://cdn.test.invalid/a.png";',
+    './protocol.generated': 'export const deviceLinkApiBaseUrl = "https://test.invalid"; export const ossApiBaseUrl = "https://oss.test.invalid"; export const GROUP_AVATAR_MAX_BYTES = 5 * 1024 * 1024; export const uploadPublicAvatar = async () => "https://cdn.test.invalid/a.png"; export const planUploadImageResize = () => null;',
     './platform': 'export const request = async () => ({});',
     './media': 'export const uploadedFile = (m, k) => ({ ...m, id: k });',
   };
@@ -671,10 +673,11 @@ test('uploadFile forwards sharedTaskId to presign-put and isolates presign ticke
     '@ohos.file.picker': 'export default {};',
     '@ohos.multimedia.cameraPicker': 'export default {};',
     '@ohos.multimedia.camera': 'export default {};',
+    '@ohos.multimedia.image': 'export default {};',
     '@ohos.file.photoAccessHelper': 'export default {};',
     '@ohos.data.uniformTypeDescriptor': 'export default { getUniformDataTypeByFilenameExtension: ext => ext === ".png" ? "general.png" : "general.plain-text", getTypeDescriptor: t => ({ mimeTypes: [t === "general.png" ? "image/png" : "text/plain"] }) };',
     '@hms.collaboration.rcp': 'export default globalThis.uploadTest.rcp;',
-    './protocol.generated': `export const deviceLinkApiBaseUrl = "https://dl.test.invalid"; export const ossApiBaseUrl = "https://oss.test.invalid"; export { uploadPublicAvatar, GROUP_AVATAR_MAX_BYTES } from ${JSON.stringify(fileURLToPath(new URL('../../mobile/src/chat/publicAvatarUpload.ts', import.meta.url)))};`,
+    './protocol.generated': `export const deviceLinkApiBaseUrl = "https://dl.test.invalid"; export const ossApiBaseUrl = "https://oss.test.invalid"; export const planUploadImageResize = () => null; export { uploadPublicAvatar, GROUP_AVATAR_MAX_BYTES } from ${JSON.stringify(fileURLToPath(new URL('../../mobile/src/chat/publicAvatarUpload.ts', import.meta.url)))};`,
     './platform': 'export const request = (url, body) => globalThis.uploadTest.request(url, body);',
     './media': 'export const uploadedFile = (meta, key) => ({ ...meta, id: key, path: key });',
   };
@@ -740,5 +743,171 @@ test('uploadFile forwards sharedTaskId to presign-put and isolates presign ticke
     assert.equal(putCount, 3);
   } finally {
     delete globalThis.uploadTest;
+  }
+});
+
+test('nativeMedia preprocesses oversized photos, retries transient presign/PUT via accelerateUrl, tracks progress, and aborts stalled transfers', async () => {
+  const routes = {
+    '@ohos.file.fs': 'export default globalThis.mediaOptTest.fs;',
+    '@ohos.file.fileuri': 'export default { FileUri: class { constructor(u) { this.name = u.split("/").pop(); } }, getUriFromPath: p => "file://" + p };',
+    '@ohos.multimedia.cameraPicker': 'export default {};',
+    '@ohos.multimedia.camera': 'export default {};',
+    '@ohos.multimedia.image': 'export default globalThis.mediaOptTest.image;',
+    '@ohos.file.hash': 'export default { hash: async p => globalThis.mediaOptTest.hashOf(p) };',
+    '@ohos.util': 'export default { generateRandomUUID: () => crypto.randomUUID() };',
+    '@ohos.file.picker': 'export default {};',
+    '@ohos.file.photoAccessHelper': 'export default {};',
+    '@ohos.data.uniformTypeDescriptor': 'export default { getUniformDataTypeByFilenameExtension: ext => ext, getTypeDescriptor: ext => ({ mimeTypes: ext === ".heic" ? ["image/heic"] : ext === ".bin" ? ["application/octet-stream"] : ["image/jpeg"] }) };',
+    '@hms.collaboration.rcp': 'export default globalThis.mediaOptTest.rcp;',
+    './protocol.generated': 'export const deviceLinkApiBaseUrl = "https://test.invalid"; export const ossApiBaseUrl = "https://oss.test.invalid"; export const GROUP_AVATAR_MAX_BYTES = 5 * 1024 * 1024; export const uploadPublicAvatar = async () => "https://cdn.test.invalid/a.png"; export const planUploadImageResize = (w, h) => (w > 2048 || h > 2048) ? { width: Math.round(w * (2048 / Math.max(w, h))), height: Math.round(h * (2048 / Math.max(w, h))), longEdge: 2048 } : null;',
+    './media': 'export const uploadedFile = (meta, key) => ({ ...meta, id: key });',
+    './platform': 'export const request = (...args) => globalThis.mediaOptTest.presign(...args);',
+  };
+  const bundle = await build({
+    entryPoints: [fileURLToPath(new URL('../entry/src/main/ets/services/nativeMedia.js', import.meta.url))],
+    format: 'esm', bundle: true, write: false,
+    plugins: [{
+      name: 'media-opt-test',
+      setup(b) {
+        b.onResolve({ filter: /.*/ }, a => a.path in routes ? { namespace: 'opt', path: a.path } : null);
+        b.onLoad({ filter: /.*/, namespace: 'opt' }, a => ({ contents: routes[a.path] }));
+      },
+    }],
+  });
+
+  const files = new Map();
+  let nextFd = 1;
+  const fdMap = new Map();
+  let packedSize = 250_000;
+  let released = 0;
+  let presignCalls = 0;
+  const putUrls = [];
+  const progressEvents = [];
+  let failFirstPut = true;
+
+  globalThis.mediaOptTest = {
+    fs: {
+      OpenMode: { READ_ONLY: 0, CREATE: 1, WRITE_ONLY: 2 },
+      open: async (path, mode) => {
+        const fd = nextFd++;
+        fdMap.set(fd, path);
+        if (mode !== 0 && !files.has(path)) files.set(path, { size: 0 });
+        return { fd };
+      },
+      stat: async target => {
+        const path = typeof target === 'number' ? fdMap.get(target) : target;
+        if (path === 'file://photos/IMG_4000.heic') return { isFile: () => true, size: 5_000_000 };
+        if (path === 'file://docs/big.bin') return { isFile: () => true, size: 100_000_000 };
+        const entry = files.get(path);
+        return { isFile: () => true, size: entry ? entry.size : 0 };
+      },
+      copyFile: async (fd, dest) => {
+        const src = fdMap.get(fd);
+        const size = src === 'file://photos/IMG_4000.heic' ? 5_000_000 : 100_000_000;
+        files.set(dest, { size });
+      },
+      close: async ({ fd }) => { fdMap.delete(fd); },
+      accessSync: p => files.has(p),
+      unlink: async p => { files.delete(p); },
+    },
+    image: {
+      createImageSource: () => ({
+        getImageInfo: async () => ({ size: { width: 4000, height: 3000 } }),
+        createPixelMap: async opts => {
+          assert.deepEqual(opts.desiredSize, { width: 2048, height: 1536 });
+          return { release: async () => { released++; } };
+        },
+        release: async () => { released++; },
+      }),
+      createImagePacker: () => ({
+        packToFile: async (_pm, fd, opts) => {
+          assert.equal(opts.format, 'image/jpeg');
+          assert.equal(opts.quality, 80);
+          const outPath = fdMap.get(fd);
+          files.set(outPath, { size: packedSize });
+        },
+        release: async () => { released++; },
+      }),
+    },
+    hashOf: p => (files.get(p)?.size === packedSize ? 'b'.repeat(64) : 'a'.repeat(64)),
+    presign: async (_url, body) => {
+      presignCalls++;
+      if (presignCalls === 1) {
+        const err = new Error('transient 503');
+        err.httpStatus = 503;
+        throw err;
+      }
+      return {
+        key: 'obj-1',
+        putUrl: 'https://oss.invalid/primary',
+        accelerateUrl: 'https://oss-accel.invalid/primary',
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        echoSize: body.size,
+      };
+    },
+    rcp: {
+      Request: class { constructor(url, method, headers, body) { Object.assign(this, { url, method, headers, body }); } },
+      UploadFromFile: class { constructor(path) { this.path = path; } },
+      createSession: () => {
+        let cancelled = false;
+        return {
+          cancel() { cancelled = true; },
+          close() {},
+          async fetch(req) {
+            putUrls.push(req.url);
+            req.configuration?.tracing?.httpEventsHandler?.onUploadProgress?.(packedSize, Math.floor(packedSize * 0.5));
+            if (failFirstPut) {
+              failFirstPut = false;
+              throw new Error('primary route reset');
+            }
+            if (cancelled) throw new Error('cancelled');
+            return { statusCode: 200 };
+          },
+        };
+      },
+    },
+  };
+
+  try {
+    const { uploadFile } = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64'));
+    const ctx = { cacheDir: '/cache' };
+    const transfer = {
+      tickets: new Map(),
+      retryDelayMs: 0,
+      onProgress: pct => progressEvents.push(pct),
+    };
+    const uploaded = await uploadFile(ctx, 'file://photos/IMG_4000.heic', async () => 'tok', transfer, []);
+    assert.equal(uploaded.name, 'IMG_4000.jpg', 'HEIC photo converted to jpg');
+    assert.equal(uploaded.mimeType, 'image/jpeg');
+    assert.equal(uploaded.size, packedSize, 'compressed size replaces 5MB original');
+    assert.equal(presignCalls, 2, 'transient presign 503 retried once automatically');
+    assert.deepEqual(putUrls, ['https://oss.invalid/primary', 'https://oss-accel.invalid/primary'], 'failed primary PUT falls back to accelerateUrl');
+    assert.ok(progressEvents.includes(50), 'rcp upload progress surfaced percentage');
+    assert.equal(released, 3, 'ImageSource, PixelMap, and ImagePacker all released');
+    assert.equal(files.size, 0, 'both original and compressed staging files cleaned up');
+
+    // Idle stall watchdog cancels hung transfer and retries once cleanly.
+    let stalledAttempts = 0;
+    let cancelledCount = 0;
+    globalThis.mediaOptTest.rcp.createSession = () => ({
+      cancel() { cancelledCount++; },
+      close() {},
+      fetch: () => {
+        stalledAttempts++;
+        if (stalledAttempts === 1) return new Promise(() => {});
+        return Promise.resolve({ statusCode: 200 });
+      },
+    });
+    const largeRes = await uploadFile(ctx, 'file://docs/big.bin', async () => 'tok', {
+      tickets: new Map(),
+      idleTimeoutMs: 30,
+      retryDelayMs: 0,
+    }, []);
+    assert.equal(largeRes.size, 100_000_000);
+    assert.equal(stalledAttempts, 2, 'stalled transfer aborted by idle watchdog and retried once');
+    assert.equal(cancelledCount, 1);
+    assert.equal(files.size, 0);
+  } finally {
+    delete globalThis.mediaOptTest;
   }
 });

@@ -9,7 +9,7 @@ import { filePreview } from '@kit.PreviewKit';
 import utd from '@ohos.data.uniformTypeDescriptor';
 import { Workspace, TaskFileEntry, TaskSearch, PreviewAsset } from '../services/workspace';
 import { IconAction, PillAction } from './Controls';
-import { directoryRows } from '../services/taskTools';
+import { chunkPreviewText, directoryRows, isBinaryFilePath } from '../services/taskTools';
 import { titleTypography } from './titleTypography';
 
 function previewKind(path: string): string {
@@ -26,7 +26,7 @@ function previewKind(path: string): string {
     if (mime.startsWith('audio/')) return 'audio';
     if (mime.startsWith('video/')) return 'video';
   } catch {}
-  return /\.(docx?|xlsx?|pptx?)$/i.test(path) ? 'document' : 'text';
+  return isBinaryFilePath(path) ? 'document' : 'text';
 }
 
 @Component
@@ -34,9 +34,15 @@ export struct TaskFilesPage {
   workspace?: Workspace;
   close: () => void = () => {};
   addToDraft: (path:string)=>void=()=>{};
+  openLink: (url: string) => void = () => {};
+  openAsFile?: (path: string, absMode: boolean) => void = undefined;
+  @Prop hasWorkdirBrowser: boolean = false;
   @State private rendered:boolean=true;
   @State private html?:HtmlPreview=undefined;
-  private richFile():boolean {return ['markdown','html','diagram','drawio'].includes(this.kind);}
+  @State private absMode: boolean = false;
+  private currentAbsPath: string = '';
+  private currentMatch?: TaskFileEntry;
+  private richFile():boolean {return ['markdown','html','diagram','drawio'].includes(this.kind) && !(this.absMode && this.kind === 'html');}
   @StorageProp('uiTypeScale') private uiScale: number = 1;
   @State path: string = '';
   initial?: TaskFileEntry;
@@ -48,10 +54,12 @@ export struct TaskFilesPage {
   @State file: boolean = false;
   @State rows: TaskFileEntry[] = [];
   @State content: string = '';
-  @State matchBlocks: string[] = [];
+  @State textChunks: string[] = [];
+  @State matchChunkIndex: number = -1;
   @State partial: boolean = false;
   @State loading: boolean = true;
   @State failure: Resource | undefined = undefined;
+  @State binaryFallback: boolean = false;
   @State searching: boolean = false;
   @State contentSearch: boolean = false;
   @State query: string = '';
@@ -68,6 +76,11 @@ export struct TaskFilesPage {
 
   aboutToAppear(): void {
     const first = this.generation;
+    const isAbsInitial = !!(this.initial?.absPath && (this.initial.outsideWorkdir || !this.hasWorkdirBrowser));
+    if (isAbsInitial) {
+      this.load(this.initial!.absPath!, true, this.initial);
+      return;
+    }
     this.workspace?.taskFileDisplay().then(prefs => {
       if (this.generation !== first) return;
       this.layout = prefs.view; this.sort = prefs.sort;
@@ -96,15 +109,24 @@ export struct TaskFilesPage {
 
   private async load(path: string, file: boolean, match?: TaskFileEntry): Promise<void> {
     const version = this.invalidate();
-    this.path = path; this.file = file; this.rows = []; this.content = ''; this.partial = false;
-    this.failure = undefined; this.loading = true; this.matchBlocks = [];
-    this.kind = file ? previewKind(path) : '';
-    this.rendered=!match?.line;
+    const useAbs = file && !!(match?.absPath && (match.outsideWorkdir || !this.hasWorkdirBrowser));
+    this.absMode = useAbs;
+    this.currentAbsPath = useAbs ? (match?.absPath || path) : '';
+    this.currentMatch = match;
+    const effectivePath = useAbs ? this.currentAbsPath : path;
+    this.path = effectivePath; this.file = file; this.rows = []; this.content = ''; this.textChunks = []; this.matchChunkIndex = -1; this.partial = false;
+    this.failure = undefined; this.binaryFallback = false; this.loading = true;
+    this.kind = file ? previewKind(effectivePath) : '';
+    this.rendered = !match?.line && !(useAbs && this.kind === 'html');
     try {
-      if (file && this.kind !== 'text' && !this.richFile()) {
-        const asset = await this.workspace!.taskMedia(path, this.kind, () => version === this.generation, (abort: () => void) => {
-          if (version === this.generation) this.cancelDownload = abort; else abort();
-        });
+      if (file && this.kind !== 'text' && !['markdown','html','diagram','drawio'].includes(this.kind)) {
+        const asset = useAbs
+          ? await this.workspace!.absMedia(effectivePath, this.kind, () => version === this.generation, (abort: () => void) => {
+              if (version === this.generation) this.cancelDownload = abort; else abort();
+            })
+          : await this.workspace!.taskMedia(effectivePath, this.kind, () => version === this.generation, (abort: () => void) => {
+              if (version === this.generation) this.cancelDownload = abort; else abort();
+            });
         if (version !== this.generation) { asset.dispose?.(); return; }
         this.asset = asset;
         if (this.kind === 'pdf') {
@@ -119,25 +141,46 @@ export struct TaskFilesPage {
         }
         this.source = asset.url;
       } else {
-        const result = await this.workspace!.taskFiles(path, !file);
+        const result = useAbs
+          ? await this.workspace!.readAbsFile(effectivePath, () => version === this.generation)
+          : await this.workspace!.taskFiles(effectivePath, !file);
         if (version !== this.generation) return;
         if (!file) {
           this.directoryEntries = result.entries || [];
           this.rows = directoryRows(this.directoryEntries, this.sort, this.locale);
         }
         this.content = result.text || ''; this.partial = !!result.truncated;
-        if (this.kind==='html' && !this.partial)
-          this.html = new HtmlPreview(this.workspace!,path,this.content,()=>version===this.generation);
-        if (match?.line) {
-          const lines = this.content.split('\n');
-          const at = match.line - 1;
-          if (at >= 0 && at < lines.length) {
-            this.matchBlocks = [lines.slice(0, at).join('\n'), lines[at], lines.slice(at + 1).join('\n')];
-          } else if (match.excerpt) { this.matchBlocks = [this.content, match.excerpt, '']; }
+        if (this.kind === 'markdown' && this.content.length > 64 * 1024) this.rendered = false;
+        if (!useAbs && this.kind === 'html' && !this.partial)
+          this.html = new HtmlPreview(this.workspace!, effectivePath, this.content, () => version === this.generation);
+        if (file) {
+          if (match?.line) {
+            const lines = this.content.split('\n');
+            const at = match.line - 1;
+            if (at >= 0 && at < lines.length) {
+              const before = chunkPreviewText(lines.slice(0, at).join('\n'));
+              const after = chunkPreviewText(lines.slice(at + 1).join('\n'));
+              this.matchChunkIndex = before.length;
+              this.textChunks = [...before, lines[at], ...after];
+            } else if (match.excerpt) {
+              const before = chunkPreviewText(this.content);
+              this.matchChunkIndex = before.length;
+              this.textChunks = [...before, match.excerpt];
+            } else {
+              this.textChunks = chunkPreviewText(this.content);
+            }
+          } else {
+            this.textChunks = chunkPreviewText(this.content);
+          }
         }
       }
     } catch (error) {
-      if (version === this.generation) this.failure = (error as Error).message === 'BINARY_FILE' ? $r('app.string.task_file_binary') : $r('app.string.operation_failed');
+      if (version === this.generation) {
+        const code = (error as Error).message;
+        const isBinaryOrOversize = code === 'BINARY_FILE' || code === 'OVERSIZE';
+        this.binaryFallback = isBinaryOrOversize;
+        this.failure = isBinaryOrOversize ? $r('app.string.task_file_binary') : $r('app.string.operation_failed');
+      }
     } finally { if (version === this.generation) this.loading = false; }
   }
 
@@ -162,6 +205,7 @@ export struct TaskFilesPage {
   }
 
   private back(): boolean {
+    if (this.absMode) { this.close(); return true; }
     if (this.searching) { this.searching = false; this.finder?.supersede(); this.finder = undefined; this.query = ''; this.load(this.origin, false); }
     else if (this.fromSearch) {
       this.fromSearch = false; this.file = false; this.path = this.origin; this.searching = true; this.search();
@@ -236,8 +280,9 @@ export struct TaskFilesPage {
   }
 
   @Builder
-  textBlock(value: string) {
-    Text(value).fontSize(14 * this.uiScale).fontFamily('monospace').fontColor($r('app.color.ink')).width('100%').padding(12).copyOption(CopyOptions.InApp)
+  textBlock(value: string, first: boolean = false, last: boolean = false) {
+    Text(value).fontSize(14 * this.uiScale).fontFamily('monospace').fontColor($r('app.color.ink')).width('100%')
+      .padding({ left: 12, right: 12, top: first ? 12 : 2, bottom: last ? 24 : 2 }).copyOption(CopyOptions.LocalDevice)
   }
 
   @Builder
@@ -252,7 +297,7 @@ export struct TaskFilesPage {
       Video({ src: this.source }).id('task-file-player').width('100%').layoutWeight(1).controls(true).autoPlay(false).objectFit(ImageFit.Contain)
         .onError(() => { this.failure = $r('app.string.task_file_binary'); })
     } else if (this.rendered && this.kind==='markdown') {
-      Scroll(){MessageBody({value:this.content})}.width('100%').layoutWeight(1).align(Alignment.TopStart).padding(12)
+      Scroll(){MessageBody({value:this.content, files: true, openLink: this.openLink})}.width('100%').layoutWeight(1).align(Alignment.TopStart).padding(12).edgeEffect(EdgeEffect.Spring)
     } else if (this.rendered && ['diagram','drawio'].includes(this.kind)) {
       Scroll(){AnswerFormula({text:this.content,kind:this.kind,ink:this.themeInk(),dark:this.themeInk().toLowerCase()>'#888888'})}.width('100%').layoutWeight(1)
     } else if (this.rendered && this.kind==='html' && this.html) {
@@ -260,16 +305,15 @@ export struct TaskFilesPage {
     } else if (this.kind === 'document') {
       PillAction({ label: $r('app.string.open_file'), onTap: () => this.systemPreview() })
     } else {
-      if (this.partial) { Text($r('app.string.task_file_partial')).fontColor($r('app.color.muted')) }
-      if (this.matchBlocks.length === 3) {
-        List({ initialIndex: 1 }) {
-          ListItem() { this.textBlock(this.matchBlocks[0]) }
-          ListItem() { this.textBlock(this.matchBlocks[1]) }.backgroundColor($r('app.color.chip')).id('task-file-match')
-          ListItem() { this.textBlock(this.matchBlocks[2]) }
-        }.width('100%').layoutWeight(1)
-      } else {
-        Scroll() { Column() { this.textBlock(this.content) }.id('task-file-text') }.width('100%').layoutWeight(1).align(Alignment.TopStart)
-      }
+      if (this.partial) { Text($r('app.string.task_file_partial')).fontSize(13 * this.uiScale).fontColor($r('app.color.muted')).padding({ left: 12, right: 12, top: 8, bottom: 4 }).width('100%') }
+      List({ initialIndex: this.matchChunkIndex >= 0 ? this.matchChunkIndex : 0 }) {
+        ForEach(this.textChunks, (chunk: string, idx: number) => {
+          ListItem() {
+            this.textBlock(chunk, idx === 0, idx === this.textChunks.length - 1)
+          }.backgroundColor(idx === this.matchChunkIndex ? $r('app.color.chip') : Color.Transparent)
+            .id(idx === this.matchChunkIndex ? 'task-file-match' : 'task-file-chunk-' + idx)
+        }, (_chunk: string, idx: number) => 'tf-' + this.generation + '-' + idx)
+      }.id('task-file-text').width('100%').layoutWeight(1).cachedCount(4).edgeEffect(EdgeEffect.Spring)
     }
   }
 
@@ -285,7 +329,10 @@ export struct TaskFilesPage {
         if (this.loading) { LoadingProgress().width(28).height(28).margin(16) }
         else if (this.failure) {
           Text(this.failure).fontColor($r('app.color.muted')).padding(12)
-          PillAction({ label: $r('app.string.task_try_again'), onTap: () => { if (this.searching) this.search(); else this.load(this.path, this.file); } })
+          if (this.binaryFallback && this.file && this.openAsFile) {
+            PillAction({ label: $r('app.string.open_file'), prominent: true, onTap: () => { this.openAsFile?.(this.path, this.absMode); } })
+          }
+          PillAction({ label: $r('app.string.task_try_again'), onTap: () => { if (this.searching) this.search(); else this.load(this.path, this.file, this.currentMatch); } })
         } else if (this.file) { this.preview() }
         else if (!this.rows.length) {
           if (!this.searching || !!this.query.trim()) {
@@ -306,7 +353,7 @@ export struct TaskFilesPage {
                 }.width('100%').height(100 * this.uiScale).padding(2).backgroundColor(Color.Transparent).onClick(() => this.openEntry(entry))
               }
             }, (entry: TaskFileEntry) => entry.relPath)
-          }.id('task-file-list').columnsTemplate('1fr 1fr 1fr').columnsGap(6).rowsGap(8)
+          }.id('task-file-grid').columnsTemplate('1fr 1fr 1fr').columnsGap(6).rowsGap(8).cachedCount(6).edgeEffect(EdgeEffect.Spring)
             .padding({ top: 8, left: 8, right: 8 }).width('100%').layoutWeight(1)
         } else {
           List() {
@@ -324,10 +371,10 @@ export struct TaskFilesPage {
                 }.width('100%').height(this.searching ? 60 : 48).backgroundColor(Color.Transparent).onClick(() => this.openEntry(entry))
               }
             }, (entry: TaskFileEntry) => entry.relPath + ':' + (entry.line || 0))
-          }.id('task-file-list').width('100%').layoutWeight(1)
+          }.id('task-file-list').width('100%').layoutWeight(1).cachedCount(6).edgeEffect(EdgeEffect.Spring)
         }
       }.width('100%').height('100%').backgroundColor($r('app.color.canvas'))
-    }.title(this.path ? this.path.split('/').pop()! : this.rootTitle || $r('app.string.task_files'), titleTypography(this.uiScale, $r('app.color.canvas')))
+    }.title(this.path ? (this.path.split(/[\\/]/).filter((s: string) => !!s).pop() || this.path) : this.rootTitle || $r('app.string.task_files'), titleTypography(this.uiScale, $r('app.color.canvas')))
       .menus(this.menu()).onBackPressed(() => this.back())
   }
 }

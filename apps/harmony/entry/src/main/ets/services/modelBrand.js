@@ -5,7 +5,14 @@ import { resolveModelIconKind, resolveProviderLogoKind, isProviderLogoKind, prov
   MODEL_SPECTRUM_COLORS, resolveProviderSvgColorScheme } from './protocol.generated';
 
 export function providerBrand(provider) {
-  const kind = isProviderLogoKind(provider.logoKind) ? provider.logoKind : resolveProviderLogoKind(provider.id, provider.routing);
+  let kind = isProviderLogoKind(provider.logoKind) ? provider.logoKind : resolveProviderLogoKind(provider.id, provider.routing);
+  if (!kind) {
+    const hay = [provider.id, provider.name].filter(Boolean).join(' ').toLowerCase();
+    if (/antigravity|gemini|google/.test(hay)) kind = 'google';
+    else if (/claude|anthropic/.test(hay)) kind = 'anthropic';
+    else if (/codex|openai/.test(hay)) kind = 'openai';
+    else if (/cindy/.test(hay)) kind = 'cindy';
+  }
   return { kind: kind || '', monogram: providerMonogram(provider.name || provider.id), customSvg: typeof provider.customIcon === 'string' ? provider.customIcon : undefined };
 }
 
@@ -41,6 +48,9 @@ export function brandImage(brand, ink, dark, useCustom) {
   if (!brand) return '';
   if (useCustom && typeof brand.dataUrl === 'string' && brand.dataUrl.startsWith('data:image/')) return brand.dataUrl;
   const mode = dark ? 'dark' : 'light';
+  if (useCustom && typeof brand.customSvg === 'string' && brand.customSvg.startsWith('data:')) {
+    return brand.customSvg;
+  }
   const svg = useCustom && brand.customSvg ? resolveProviderSvgColorScheme(brand.customSvg, mode) : artwork(brand.kind, ink, mode);
   if (!svg) return '';
   return 'data:image/svg+xml;base64,' + new util.Base64Helper().encodeToStringSync(new util.TextEncoder().encodeInto(svg));

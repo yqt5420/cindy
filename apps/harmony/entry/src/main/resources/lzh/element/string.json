@@ -1337,6 +1337,14 @@
       "value": "須許主機錄屏"
     },
     {
+      "name": "task_desktop_lock_screen_required",
+      "value": "Windows 已鎖，暫不可控。請於本機解鎖，查 Cindy「鎖屏操控」。若重啟或更新，須重授權。"
+    },
+    {
+      "name": "task_desktop_frame_timeout",
+      "value": "久候畫面未至，請重連。"
+    },
+    {
       "name": "task_desktop_busy",
       "value": "他機正覽此機桌面"
     },
@@ -3863,6 +3871,18 @@
     {
       "name": "off",
       "value": "已閉"
+    },
+    {
+      "name": "settings_chat_snow",
+      "value": "言談飛雪"
+    },
+    {
+      "name": "settings_chat_snow_save_failed",
+      "value": "言談飛雪之設未能存，請稍後再試。"
+    },
+    {
+      "name": "winter_cat_label",
+      "value": "玄貓"
     }
   ]
 }

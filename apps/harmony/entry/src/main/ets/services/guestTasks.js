@@ -1,4 +1,4 @@
-import { CONTROLLER_CAPABILITIES, openControllerLink } from './controllerLink';
+import { controllerCapabilitiesFor, openControllerLink } from './controllerLink';
 import util from '@ohos.util';
 import {
   createSharedTaskApi,
@@ -231,7 +231,7 @@ export class GuestTasks {
       if (session?.id !== active.task || isCindyMakeSource(session.source)) throw feedbackError('guest_closed');
       active.agentKind = dbToMakerEngineKind(session.agentKind);
       await this.invoke(active, 'device-link:subscribe', [
-        { topics: ['session:' + active.task], controllerName: 'Cindy HarmonyOS', capabilities: CONTROLLER_CAPABILITIES },
+        { topics: ['session:' + active.task], controllerName: 'Cindy HarmonyOS', capabilities: controllerCapabilitiesFor(peer) },
       ]);
       active.subscribed = true;
       const page = await this.history();

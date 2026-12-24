@@ -1,6 +1,8 @@
 import { Row as Item } from '../services/workspace';
 import { ThinkingToken, tokenizeThinkingText } from '../services/taskModel';
 import { MessageActionGlyph } from './CompanionMessageActions';
+import { DisclosureChevron } from './Controls';
+import { disclosureTransition } from './Motion';
 
 @Component
 export struct TaskWorkActivity {
@@ -69,8 +71,8 @@ export struct TaskWorkActivity {
         Text('×' + this.item.repeatCount).fontSize(12 * this.uiScale).fontColor($r('app.color.faint'))
       }
       if (this.canOpen()) {
-        SymbolGlyph(this.item.expanded ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
-          .id('task-work-chevron-' + this.item.id).fontSize(14).fontColor([$r('app.color.faint')]).accessibilityLevel('no')
+        DisclosureChevron({ expanded: !!this.item.expanded, glyphSize: 14, boxSize: 20, tint: $r('app.color.faint'),
+          controlId: 'task-work-chevron-' + this.item.id })
       }
     }.width('100%').constraintSize({ minHeight: 28 })
       .padding({ left: 8, right: 8, top: 2, bottom: 2 })
@@ -96,14 +98,15 @@ export struct TaskWorkActivity {
       if (this.item.role !== 'thinking' && this.item.expanded && this.canOpen()) {
         Column({ space: 4 }) {
           if (this.item.detail) {
-            Text(this.item.detail).fontSize(13 * this.uiScale).fontColor($r('app.color.muted')).copyOption(CopyOptions.InApp)
+            Text(this.item.detail).fontSize(13 * this.uiScale).fontColor($r('app.color.muted')).copyOption(CopyOptions.LocalDevice)
           }
           if (this.item.workOutput) {
             Text(this.item.workOutput).width('100%').fontSize(13 * this.uiScale).fontColor($r('app.color.muted'))
-              .padding(8).borderRadius(8).backgroundColor($r('app.color.chat_code_surface')).copyOption(CopyOptions.InApp)
+              .padding(8).borderRadius(8).backgroundColor($r('app.color.chat_code_surface')).copyOption(CopyOptions.LocalDevice)
           }
         }.id('task-work-detail-' + this.item.id).width('100%').alignItems(HorizontalAlign.Start)
           .padding({ left: 8, right: 8, bottom: 4 })
+          .transition(disclosureTransition())
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }

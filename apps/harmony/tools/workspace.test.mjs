@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { existsSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { fileURLToPath } from 'node:url';
@@ -17,16 +18,22 @@ test('Harmony protocol overrides match Windows and POSIX importers at the same p
   assert.equal(matchesImporter('', suffix), false);
 });
 
+const protocolUrl = new URL('../entry/src/main/ets/services/protocol.generated.js', import.meta.url);
+const protocolBuilderUrl = new URL('./build-protocol.mjs', import.meta.url);
+if (!existsSync(protocolUrl) || statSync(protocolBuilderUrl).mtimeMs > statSync(protocolUrl).mtimeMs) {
+  await import('./build-protocol.mjs');
+}
+
 const bundled = await build({
-  stdin: { contents: "export { projectHistoryView } from '../../../../../../../packages/maker-shared/src/historyViewProjection'; export { setFeedbackResources } from './interfaceFeedback'; export { Workspace } from './workspace'; export { filterUnifiedOptions, formatContextWindow, providerSectionTitle } from './unifiedModelPicker'; export { homeAvatarNotice, homeConnectionNotice, CONNECTION_NOTICE_DELAY_MS } from './homeConnection'; export { RoomMentionPicker } from './roomMentions'; export { roomMessageBlocks, roomMentionIdentity } from './roomMessageText'; export { serverMessage } from './companionTimeline'; export { hostGroupHistory, topicReplies } from './groupChats'; export {HtmlPreview} from './htmlPreview'; export {TaskTimeline} from './taskTimeline'; export {messageMedia} from './media'; export {messageBlocks, messageSpans, messageFileTarget, taskPage, messageActionRows, redactErrorDetails, userMessageCollapseInfo} from './taskModel'; export { buildTaskError, queueProjection } from './taskInputActions'; export { defaultProjectMark, projectMark } from './taskTools'; export { managementText } from './homeManagement'; export { messageAttachments, galleryItems } from './messageAttachments'; export { Companions } from './companions'; export { receiveWant } from './sso'; export { homeDirectoryState, homeTaskKey, homeTaskSwipe, groupHomeRows, matchingCompanions, homeTask, inboxGroups, readHomeDisplay, matchesHomeDisplay, sortHomeRows, formatDeviceLabel, automationPreviewText, automationViewAllText, collapseAutomationChildren } from './homeList';",
+  stdin: { contents: "export { __syncHarmonyPorts } from './platform'; export { __resetTestCache } from './cache'; export { projectHistoryView } from '../../../../../../../packages/maker-shared/src/historyViewProjection'; export { setFeedbackResources } from './interfaceFeedback'; export { Workspace } from './workspace'; export { filterUnifiedOptions, formatContextWindow, providerSectionTitle } from './unifiedModelPicker'; export { homeAvatarNotice, homeConnectionNotice, CONNECTION_NOTICE_DELAY_MS } from './homeConnection'; export { RoomMentionPicker } from './roomMentions'; export { roomMessageBlocks, roomMentionIdentity } from './roomMessageText'; export { serverMessage } from './companionTimeline'; export { hostGroupHistory, topicReplies } from './groupChats'; export { HtmlPreview } from './htmlPreview'; export { TaskTimeline } from './taskTimeline'; export { messageMedia } from './media'; export { messageBlocks, messageSpans, messageFileTarget, taskPage, messageActionRows, redactErrorDetails, userMessageCollapseInfo, clearMarkdownCaches } from './taskModel'; export { buildTaskError, queueProjection } from './taskInputActions'; export { defaultProjectMark, projectMark } from './taskTools'; export { managementText } from './homeManagement'; export { messageAttachments, galleryItems } from './messageAttachments'; export { Companions } from './companions'; export { receiveWant } from './sso'; export { homeDirectoryState, homeTaskKey, homeTaskSwipe, groupHomeRows, matchingCompanions, homeTask, inboxGroups, readHomeDisplay, matchesHomeDisplay, sortHomeRows, formatDeviceLabel, automationPreviewText, automationViewAllText, collapseAutomationChildren } from './homeList'; export { invalidateComposerPlugins } from './composerPlugins';",
     resolveDir: fileURLToPath(new URL('../entry/src/main/ets/services', import.meta.url)) },
   platform: 'node', format: 'esm', bundle: true, write: false,
   plugins: [{
     name: 'native-test-ports',
     setup(b) {
-      b.onResolve({ filter: /^(@ohos.security.cryptoFramework|@ohos.url|@ohos.systemDateTime|@ohos.util|\.\/cache|\.\/platform)$/ }, args => ({ path: args.path, namespace: 'port' }));
+      b.onResolve({ filter: /^(@ohos\.security\.cryptoFramework|@ohos\.url|@ohos\.systemDateTime|@ohos\.util|\.\/cache|\.\/platform)$/ }, args => ({ path: args.path, namespace: 'port' }));
       b.onLoad({ filter: /.*/, namespace: 'port' }, args => ({
-        contents: args.path === './cache' ? `const entries=new Map(); export async function openCache() { return {
+        contents: args.path === './cache' ? `const entries=new Map(); export function __resetTestCache(){entries.clear();} export async function openCache() { return {
           read:async k=>entries.get(JSON.stringify(k)), write:async(k,v)=>entries.set(JSON.stringify(k),v),
           forget:async(a,h)=>{for(const k of entries.keys()){const [owner,host]=JSON.parse(k);if(a===owner&&(!h||h===host)) entries.delete(k)}}}; }` :
           args.path === '@ohos.url' ? 'export default {URL, URLParams:URLSearchParams}' :
@@ -35,11 +42,22 @@ const bundled = await build({
           ? 'export default { getUptime:()=>performance.now(), TimeType:{ACTIVE:1} }'
           : args.path === '@ohos.util'
           ? 'export default {generateRandomUUID:()=>crypto.randomUUID(),TextEncoder:class { encodeInto(s){return Buffer.from(s)} },Base64Helper:class {encodeToStringSync(b){return b.toString("base64")} decodeSync(s){return Buffer.from(s,"base64url")}}, TextDecoder:{create:()=>({decodeWithStream:b=>b.toString()})}}'
-          : 'export const {accountUrl,directoryUrl,relayUrl,request,patchSelfName,downloadAvatarBytes,deviceIdentity,homeDisplayPreferences,readSession,saveSession,createSocket}=globalThis.harmonyPorts'
+          : `export let accountUrl,directoryUrl,relayUrl,request,patchSelfName,downloadAvatarBytes,deviceIdentity,homeDisplayPreferences,readSession,saveSession,createSocket;
+export function __syncHarmonyPorts(){const p=globalThis.harmonyPorts||{};accountUrl=p.accountUrl;directoryUrl=p.directoryUrl;relayUrl=p.relayUrl;request=p.request;patchSelfName=p.patchSelfName;downloadAvatarBytes=p.downloadAvatarBytes;deviceIdentity=p.deviceIdentity;homeDisplayPreferences=p.homeDisplayPreferences;readSession=p.readSession;saveSession=p.saveSession;createSocket=p.createSocket;}
+__syncHarmonyPorts();`
       }));
     }
   }]
 });
+const sharedBundle = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64'));
+function loadBundle() {
+  sharedBundle.__syncHarmonyPorts();
+  sharedBundle.__resetTestCache();
+  sharedBundle.clearMarkdownCaches();
+  sharedBundle.invalidateComposerPlugins();
+  sharedBundle.setFeedbackResources(undefined);
+  return sharedBundle;
+}
 test('Harmony hidden directory retains its rows until return and never retains a switched account', async t => {
   globalThis.harmonyPorts = {};
   t.after(() => { delete globalThis.harmonyPorts; });
@@ -135,11 +153,10 @@ test('Harmony home task sort preserves status order, timestamp fallbacks, and st
     Date.parse = parse;
   }
 });
-
 test('task question history shows each answer once and waits for the pending request list', async t => {
   globalThis.harmonyPorts = {};
   t.after(() => { delete globalThis.harmonyPorts; });
-  const { Workspace, taskPage } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#question-history');
+  const { Workspace, taskPage } = loadBundle();
   let view;
   const app = new Workspace(value => { view = value; });
   const task = 'example-task';
@@ -201,7 +218,7 @@ test('task question history shows each answer once and waits for the pending req
 test('jump from a historical question and supplement only unanswered items through the task outbox', async t => {
   globalThis.harmonyPorts = {};
   t.after(() => { delete globalThis.harmonyPorts; });
-  const { Workspace, taskPage } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#late-question');
+  const { Workspace, taskPage } = loadBundle();
   let view;
   const app = new Workspace(state => { view = state; });
   const task = 'question-task', req = 'request:42';
@@ -301,7 +318,7 @@ test('jump from a historical question and supplement only unanswered items throu
 test('expanded task work pairs receipts and keeps individual disclosures through live updates', async t => {
   globalThis.harmonyPorts = {};
   t.after(() => { delete globalThis.harmonyPorts; });
-  const { Workspace, taskPage } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#expanded-work');
+  const { Workspace, taskPage } = loadBundle();
   let view;
   const ws = new Workspace(value => { view = value; });
   const records = [];
@@ -343,7 +360,7 @@ test('expanded task work pairs receipts and keeps individual disclosures through
 test('roster changes during login do not stall the companion avatar queue', async t => {
   globalThis.harmonyPorts = {};
   t.after(() => { delete globalThis.harmonyPorts; });
-  const { Workspace, Companions } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#portrait-queue');
+  const { Workspace, Companions } = loadBundle();
   const app = new Workspace(() => {}, true);
   const rows = Array.from({ length: 5 }, (_, i) => ({ key: String(i), cloudImage: 'https://fixture.invalid/photo-' + i }));
   app.session = { id: 'owner' };
@@ -543,6 +560,7 @@ test('restore login and delivery on relaunch, then open the bound host or cloud 
               }))}; break;
               case 'local-db:sessions:list': result = [host]; break;
               case 'sidebar-settings:get-project-aliases': result = { platform: 'darwin', aliases: [] }; break;
+              case 'sidebar-settings:get-project-order': result = { authoritative: false, available: true, projectOrder: 'activity', manualProjectOrder: [] }; break;
               case 'local-db:sessions:get': result = args[0] === 'task' ? host : { ...host, id: args[0], source: 'bot', status: 'active' }; break;
               case 'maker:get-session-agent-switch-intent': result = null; break;
               case 'local-db:messages:list': result = rows.slice().reverse(); break;
@@ -565,7 +583,7 @@ test('restore login and delivery on relaunch, then open the bound host or cloud 
       return socket;
     }
   };
-  const { Workspace, receiveWant, matchingCompanions } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64'));
+  const { Workspace, receiveWant, matchingCompanions } = loadBundle();
   let state;
   let app = new Workspace(s => { state = s; });
   t.after(() => { app.client?.stop(); delete globalThis.harmonyPorts; });
@@ -839,7 +857,7 @@ test('open a long task, expand its Host range on demand and accept a recommendat
   t.mock.timers.enable({ apis:['setTimeout'] });
   globalThis.harmonyPorts = {};
   t.after(() => { delete globalThis.harmonyPorts; });
-  const { Workspace } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#logical-task');
+  const { Workspace } = loadBundle();
   const requests = [], start = Date.now() - 150_000;
   const message = (id, role, content, ms) => ({ id, clientId: 'c-' + id, sessionId: 'task', role, content, createdAt: new Date(ms).toISOString() });
   const one = message('call', 'tool_use', { toolName:'Read', input:{ file_path:'sample.txt' } }, start);
@@ -1080,7 +1098,7 @@ test('Harmony foreground recovery still sends only one in-flight refresh per tas
 
 test('a task desktop drops queued input after release and retires its original lease on navigation', async () => {
   globalThis.harmonyPorts = {};
-  const { Workspace } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#desktop-input');
+  const { Workspace } = loadBundle();
   const app = new Workspace(() => {});
   app.session = {id:'owner'};
   app.show({device:'host', task:'task', linked:true, taskTools:true});
@@ -1265,7 +1283,7 @@ test('a task desktop switches remote input source via capability op or platform 
 
 test('the task file browser reuses its name index, supersedes queued scans and disposes a retired preview', async () => {
   globalThis.harmonyPorts = {};
-  const { Workspace } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#task-files');
+  const { Workspace } = loadBundle();
   const app = new Workspace(() => {});
   app.session = {id:'owner'};
   app.show({device:'host', task:'task', linked:true, taskTools:true, taskDirectory:'/project'});
@@ -1336,7 +1354,7 @@ test('restore companion display choices independently per account on the task ho
       flush: async () => {},
     }),
   };
-  const { Workspace } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#companion-display');
+  const { Workspace } = loadBundle();
   let app;
   const restart = async () => {
     app?.client.stop();
@@ -1364,7 +1382,7 @@ test('group home tasks by computer and apply row actions only to their owning pe
   const directory = ['a', 'b'].map(deviceId => ({ deviceId, name: deviceId, remoteControlEnabled: true, online: true }));
   directory.push({ deviceId: 'disabled', name: '', remoteControlEnabled: false, online: true });
   globalThis.harmonyPorts = { request: async () => ({ devices: directory }) };
-  const { Workspace, groupHomeRows } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#home-groups');
+  const { Workspace, groupHomeRows } = loadBundle();
   const app = new Workspace(() => {}, true);
   const peers = new Map(['a', 'b'].map(host => [host, [
     { id: 'same', title: host, workingDir: '/work', status: 'active' },
@@ -1545,7 +1563,7 @@ test('home resumes just the affected computer and never opens a peer from presen
       return socket;
     },
   };
-  const { Workspace } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#peer-recovery');
+  const { Workspace } = loadBundle();
   const app = new Workspace(() => {}, true);
   const saved = new Map();
   app.cache = { read: async key => saved.get(JSON.stringify(key)), write: async (key, value) => saved.set(JSON.stringify(key), value), forget: async () => {} };
@@ -1851,7 +1869,7 @@ test('opens historical Harmony Worker search results and hidden Worker notificat
 test('recover creation, reconcile pages and decisions, isolate offline drafts and revoke access', async () => {
   globalThis.harmonyPorts = { deviceIdentity: async () => 'phone', readSession: async () => null, saveSession: async () => {},
     request: async () => { throw Object.assign(new Error('directory denied'), {httpStatus:403}); } };
-  const { Workspace } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#m2');
+  const { Workspace } = loadBundle();
   let view;
   const app = new Workspace(state => { view = state; }, true);
   await app.init({});
@@ -1897,6 +1915,7 @@ test('recover creation, reconcile pages and decisions, isolate offline drafts an
           result = {sessionId:id.id}; break;
         case 'local-db:sessions:patch-meta': Object.assign(sessions.get(id),args[1]); break;
         case 'sidebar-settings:get-project-aliases': result = { platform: 'darwin', aliases: [] }; break;
+        case 'sidebar-settings:get-project-order': result = { authoritative: false, available: true, projectOrder: 'activity', manualProjectOrder: [] }; break;
         case 'local-db:sessions:get': result = sessions.get(id); break;
         case 'device-link:subscribe': case 'device-link:unsubscribe': break;
         case 'local-db:messages:list': {
@@ -2224,7 +2243,7 @@ test('recover creation, reconcile pages and decisions, isolate offline drafts an
 
 test('edit only the latest user turn and recover its replacement across a lost rewind reply', async t => {
   globalThis.harmonyPorts = { deviceIdentity: async () => 'phone', readSession: async () => null };
-  const { Workspace } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#edit');
+  const { Workspace } = loadBundle();
   let view;
   const app = new Workspace(state => { view = state; });
   await app.init({});
@@ -2356,7 +2375,7 @@ test('route a notification, accept a share and recover one attachment-only messa
     previews.push(body.key);
     return { getUrl: 'https://fixture.invalid/picture', expiresAt: new Date(Date.now()+60000).toISOString() };
   } };
-  const module = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#media');
+  const module = loadBundle();
   const { Workspace } = module;
   const app = new Workspace(() => {});
   const entries = new Map();
@@ -2595,15 +2614,15 @@ test('route a notification, accept a share and recover one attachment-only messa
   await Promise.all([oldSend, switched.promise]);
   assert.equal(sent.length, beforeUpload + 1);
   assert.deepEqual(app.state.attachments, []);
-  const selected = [['a.png','b.png'], ['c.png','overflow.png']];
+  const selected = [['a.png','b.png','c.png'], ['d.png','overflow.png']];
   const limits = [], calls = [];
-  const existing = Array.from({length:17}, (_, i) => ({id:'existing'+i,name:'existing'+i,path:'existing'+i}));
+  const existing = Array.from({length:16}, (_, i) => ({id:'existing'+i,name:'existing'+i,path:'existing'+i}));
   await app.setAttachments(existing);
   app.native.pickFile = async (_, image, slots) => { assert.ok(image); limits.push(slots); return selected.shift(); };
   const flights = new Map();
   app.native.uploadFile = (_, uri, token, active) => new Promise((resolve, reject) => {
     calls.push(uri);
-    assert.ok(!flights.has(uri) && flights.size < 2);
+    assert.ok(!flights.has(uri) && flights.size < 3);
     flights.set(uri, {
       finish() { flights.delete(uri); resolve({id:uri,name:uri,path:uri,mimeType:'image/png'}); },
       fail() { flights.delete(uri); reject(new Error('middle upload failed')); }
@@ -2611,37 +2630,38 @@ test('route a notification, accept a share and recover one attachment-only messa
     active.abort = () => { flights.delete(uri); reject(new Error('cancelled')); };
   });
   const firstGallery = app.addFile('image');
-  await until(() => flights.size === 2);
+  await until(() => flights.size === 3);
   const nextGallery = app.addFile('image');
-  await until(() => app.state.pendingUploads.length === 3);
-  assert.deepEqual(limits, [3,1]);
-  assert.deepEqual(calls, ['a.png','b.png']);
+  await until(() => app.state.pendingUploads.length === 4);
+  assert.deepEqual(limits, [4,1]);
+  assert.deepEqual(calls, ['a.png','b.png','c.png']);
   assert.deepEqual(app.state.pendingUploads.map(p => [p.previewUri, p.uploading]),
-    [['a.png',true], ['b.png',true], ['c.png',false]]);
+    [['a.png',true], ['b.png',true], ['c.png',true], ['d.png',false]]);
   const beforeBatch = sent.length;
   const sendGallery = app.send('');
   flights.get('b.png').fail();
   await sendGallery;
-  await until(() => flights.has('c.png'));
+  await until(() => flights.has('d.png'));
   assert.equal(app.state.failedFile, 'b.png');
   await app.send('');
   assert.equal(sent.length, beforeBatch);
   const retry = app.retryFile(app.state.pendingUploads.find(p => p.title === 'b.png').id);
-  assert.equal(flights.size, 2);
-  flights.get('c.png').finish();
-  await until(() => calls.length === 4);
-  assert.deepEqual(calls, ['a.png','b.png','c.png','b.png']);
+  assert.equal(flights.size, 3);
+  flights.get('d.png').finish();
+  await until(() => calls.length === 5);
+  assert.deepEqual(calls, ['a.png','b.png','c.png','d.png','b.png']);
   flights.get('b.png').finish();
+  flights.get('c.png').finish();
   await until(() => app.state.attachments.length === 19);
-  assert.deepEqual(app.state.attachments.slice(-2).map(f => f.id), ['b.png','c.png']);
+  assert.deepEqual(app.state.attachments.slice(-3).map(f => f.id), ['b.png','c.png','d.png']);
   flights.get('a.png').finish();
   await Promise.all([firstGallery,nextGallery,retry]);
   assert.equal(sent.length, beforeBatch);
-  assert.deepEqual(app.state.attachments.slice(-3).map(f => f.id), ['a.png','b.png','c.png']);
+  assert.deepEqual(app.state.attachments.slice(-4).map(f => f.id), ['a.png','b.png','c.png','d.png']);
   await assert.rejects(app.addFile('image'), /20/);
   await app.send('');
   assert.equal(sent.length, beforeBatch + 1);
-  assert.deepEqual(sent.at(-1).files.map(f => f.id), [...existing.map(f=>f.id),'a.png','b.png','c.png']);
+  assert.deepEqual(sent.at(-1).files.map(f => f.id), [...existing.map(f=>f.id),'a.png','b.png','c.png','d.png']);
   app.native.pickFile = async () => ['a.png','removed.mp4'];
   const cancellation = app.addFile('image');
   await until(() => flights.size === 2);
@@ -2658,7 +2678,7 @@ test('route a notification, accept a share and recover one attachment-only messa
 
 async function roomFixture(tag, request, ports) {
   globalThis.harmonyPorts = { request, ...ports };
-  const { Workspace, Companions } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#' + tag);
+  const { Workspace, Companions } = loadBundle();
   const app = new Workspace(() => {}, true);
   const values = new Map();
   app.cache = { read: async key => values.get(JSON.stringify(key)), write: async (key, value) => values.set(JSON.stringify(key), value) };
@@ -2678,8 +2698,7 @@ function roomMessage(n, authorId, minutes, content) {
 test('sent group mentions keep their identity and styles across Chat Server and computer history', async t => {
   globalThis.harmonyPorts = {};
   t.after(() => { delete globalThis.harmonyPorts; });
-  const { roomMessageBlocks, roomMentionIdentity, serverMessage, hostGroupHistory } = await import('data:text/javascript;base64,' +
-    Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#sent-group-mentions');
+  const { roomMessageBlocks, roomMentionIdentity, serverMessage, hostGroupHistory } = loadBundle();
   const members = [
     { id: 'first', title: '小林', kind: 'human', nickname: '小林', displayName: '林一', role: 'owner' },
     { id: 'second', title: '小林', kind: 'human', nickname: '小林', displayName: '林二', role: 'member', department: '设计' },
@@ -2717,7 +2736,7 @@ test('sent group mentions keep their identity and styles across Chat Server and 
 
 test('room mention picker groups eligible members, filters at the caret and keeps the selected identity', async () => {
   const app = await roomFixture('mention-picker', () => { throw new Error('Picker must be local'); });
-  const { RoomMentionPicker } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#mention-picker');
+  const { RoomMentionPicker } = loadBundle();
   const member = (id, title, kind, extra = {}) => ({ id, title, kind, avatar: title[0], ...extra });
   const profile = { allowAll: true, allowBots: true, assistantEnabled: true, members: [
     member('admin', '小林', 'human', { role: 'admin' }), member('visitor', '阿明', 'human'),
@@ -3255,7 +3274,7 @@ test('offline companion retains older history, previews cloud media and hands of
 test('expand a completed round, search hidden details and open an anchored project link', async t => {
   globalThis.harmonyPorts = {};
   t.after(() => { delete globalThis.harmonyPorts; });
-  const {Workspace,messageSpans,messageFileTarget} = await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64')+'#nested');
+  const {Workspace,messageSpans,messageFileTarget} = loadBundle();
   let view;
   const ws=new Workspace(v=>{view=v;});
   const at=n=>new Date(1700000000000+n*1000).toISOString();
@@ -3287,7 +3306,7 @@ test('expand a completed round, search hidden details and open an anchored proje
 test('answer images keep outside files explicit and scope automatic thumbnails to the task', async t => {
   globalThis.harmonyPorts = {};
   t.after(() => { delete globalThis.harmonyPorts; });
-  const { Workspace } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#answer-images');
+  const { Workspace } = loadBundle();
   const ws = new Workspace(() => {});
   ws.session = { id: 'owner' };
   ws.cache = { read: async () => null };
@@ -3326,7 +3345,7 @@ test('answer images keep outside files explicit and scope automatic thumbnails t
 test('render bounded answer controls and send only the exact tapped text independently',async t=>{
   globalThis.harmonyPorts={};
   t.after(()=>{delete globalThis.harmonyPorts;});
-  const {Workspace,messageBlocks}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64')+'#answer');
+  const {Workspace,messageBlocks}=loadBundle();
   const ws=new Workspace(()=>{}), sent=[], cache=new Map();
   ws.session={id:'owner'};ws.cache={read:async k=>cache.get(JSON.stringify(k)),write:async(k,v)=>{cache.set(JSON.stringify(k),v);}};
   ws.show({device:'host',task:'task',linked:true,taskTools:true,draft:'$hello 4'});
@@ -3385,7 +3404,7 @@ test('render bounded answer controls and send only the exact tapped text indepen
 
 test('gate task sharing and rewind mutations behind the selected session and confirmed preview',async t=>{
   globalThis.harmonyPorts={};t.after(()=>{delete globalThis.harmonyPorts;});
-  const {Workspace}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64')+'#task-actions');
+  const {Workspace}=loadBundle();
   const ws=new Workspace(()=>{}),calls=[];
   ws.session={id:'account'};ws.taskRow={id:'task',status:'active',workingDir:'/work'};
   ws.show({device:'host',task:'task',taskTools:true,linked:true,canEditHistory:true});
@@ -3419,7 +3438,7 @@ test('gate task sharing and rewind mutations behind the selected session and con
 test('share usage reads between a task menu and its detail page without reusing another task', async t => {
   globalThis.harmonyPorts = {};
   t.after(() => { delete globalThis.harmonyPorts; });
-  const { Workspace } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#menu-usage');
+  const { Workspace } = loadBundle();
   const ws = new Workspace(() => {});
   ws.session = { id: 'account' };
   ws.show({ device: 'host', task: 'first', taskTools: true, linked: true });
@@ -3472,8 +3491,7 @@ test('share usage reads between a task menu and its detail page without reusing 
 test('keep the four-step task plan visible during updates and on history replay', async t => {
   globalThis.harmonyPorts = {};
   t.after(() => { delete globalThis.harmonyPorts; });
-  const { Workspace, TaskTimeline, projectHistoryView } = await import('data:text/javascript;base64,' +
-    Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#inline-plan');
+  const { Workspace, TaskTimeline, projectHistoryView } = loadBundle();
   const labels = ['核对清单', '补齐卡片', '验证显示', '回看历史'];
   const input = (done) => ({ plan: labels.map((step, i) => ({ step,
     status: i < done ? 'completed' : i === done ? 'in_progress' : 'pending' })) });
@@ -3573,7 +3591,7 @@ test('ACP Agent history stays in ordinary work even with Claude-shaped result te
 
 test('open nested Agent history without exposing sibling logs or repeating the paired result', async t => {
   globalThis.harmonyPorts = {}; t.after(() => { delete globalThis.harmonyPorts; });
-  const {Workspace,taskPage,TaskTimeline} = await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64')+'#agent-scope');
+  const {Workspace,taskPage,TaskTimeline} = loadBundle();
   let view;
   const ws = new Workspace(v => { view = v; });
   const rows = (items) => taskPage(items.map(([id,role,content,toolUseId,parentUuid],i) => ({
@@ -3633,7 +3651,7 @@ test('open nested Agent history without exposing sibling logs or repeating the p
 
 test('scope goal limits, worker choices, title suggestions and PR changes to the open task',async t => {
   globalThis.harmonyPorts = {}; t.after(() => { delete globalThis.harmonyPorts; });
-  const {Workspace} = await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64')+'#task-menu-controls');
+  const {Workspace} = loadBundle();
   const ws = new Workspace(()=>{}), calls=[];
   ws.session={id:'account'};ws.taskRow={id:'t',workingDir:'/project',workspaceKind:'project',status:'active'};
   ws.show({device:'h',task:'t',linked:true,taskTools:true,agent:'codex',model:'lead-model'});
@@ -3693,7 +3711,7 @@ test('scope goal limits, worker choices, title suggestions and PR changes to the
 
 test('replace an annotated image in a full draft and retain its original across retry',async t=>{
   globalThis.harmonyPorts={};t.after(()=>{delete globalThis.harmonyPorts;});
-  const {Workspace,messageMedia}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64')+'#ink-draft');
+  const {Workspace,messageMedia}=loadBundle();
   const ws=new Workspace(()=>{});ws.session={id:'owner'};ws.ready=true;
   let persisted;ws.cache={write:async(_key,v)=>{persisted=structuredClone(v);}};
   const original={id:'original',path:'object:original',name:'source.png',mimeType:'image/png',category:'image'};
@@ -3718,7 +3736,7 @@ test('replace an annotated image in a full draft and retain its original across 
 
 test('preserve queued attachments and the composer draft while respecting host locks and late projections',async t => {
   globalThis.harmonyPorts={};t.after(()=>{delete globalThis.harmonyPorts;});
-  const {Workspace}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64')+'#queue-controls');
+  const {Workspace}=loadBundle();
   const ws=new Workspace(()=>{});ws.session={id:'account'};ws.taskRow={id:'t',workingDir:'/project'};
   ws.show({account:'account',device:'h',task:'t',taskTools:true,linked:true,draft:'keep',agent:'codex'});
   const file={id:'image',name:'x.png'},item={clientId:'q',text:'before',files:[file],
@@ -3749,7 +3767,7 @@ test('preserve queued attachments and the composer draft while respecting host l
 
 test('freeze the shared task identity and the Codex offer before confirming changes',async t=>{
   globalThis.harmonyPorts={};t.after(()=>{delete globalThis.harmonyPorts;});
-  const {Workspace}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64')+'#confirmed-scope');
+  const {Workspace}=loadBundle();
   const ws=new Workspace(()=>{});ws.session={id:'user'};ws.taskRow={id:'t',agentKind:'codex',model:'gpt-5.2'};
   ws.show({account:'user',device:'h',task:'t',taskTools:true,linked:true,agent:'codex',model:'gpt-5.2',provider:'openai'});
   let shared='first',members=[{memberId:'reader',displayName:'Visitor'}],resetRequests=0;
@@ -3775,7 +3793,7 @@ test('freeze the shared task identity and the Codex offer before confirming chan
 
 test('scope slash, resource and plugin completion to the active task without per-character scans',async t=>{
   globalThis.harmonyPorts={};t.after(()=>{delete globalThis.harmonyPorts;});
-  const {Workspace}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64')+'#inline-palette');
+  const {Workspace}=loadBundle();
   const ws=new Workspace(()=>{});ws.session={id:'user'};ws.taskRow={id:'t',workingDir:'/project'};
   ws.show({device:'h',task:'t',taskTools:true,linked:true,agent:'codex',taskDirectory:'/project'});
   let scans=0;
@@ -3909,6 +3927,34 @@ test('Harmony buddy notifications restore host identity on cold entry and in an 
   await app.routeNotification(buddyTarget);
   assert.equal(app.state.taskCompanion?.key, buddy.key);
   assert.equal(app.companion.id, buddy.id);
+});
+
+test('Harmony notification attaches a cached companion still waiting for binding verification', async t => {
+  const { app, buddy, buddyTarget, calls } = await linkedNotificationFixture(t);
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  const invoke = app.client.invoke;
+  let first = true;
+  app.client.invoke = async (device, request) => {
+    if (first && request.channel === 'maker:remote-resources:get') {
+      first = false;
+      started.resolve();
+      await release.promise;
+    }
+    return invoke(device, request);
+  };
+  const opening = app.openCompanion(buddy.key);
+  await started.promise;
+  try {
+    app.external({ target: buddyTarget });
+    await app.openNotification();
+  } finally {
+    release.resolve();
+    await opening;
+  }
+  assert.equal(app.state.task, buddy.sessionId);
+  assert.equal(app.state.notificationRevision, 1);
+  assert.equal(app.ready, true);
+  assert.equal(calls.filter(call => call.channel === 'device-link:subscribe').length, 1);
 });
 
 test('Harmony buddy notifications reject rebound, unavailable or non-bot sessions before leaving the current task', async t => {
@@ -4640,7 +4686,7 @@ test('shared task owner sending in an acp task succeeds while guest path and rea
 test('home actions use the advertised owner and acknowledge only visible group messages', async t => {
   globalThis.harmonyPorts = {};
   t.after(() => { delete globalThis.harmonyPorts; });
-  const { Workspace, Companions } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#home-create-and-read');
+  const { Workspace, Companions } = loadBundle();
   const app = new Workspace(() => {}, true);
   app.session = { id: 'owner' };
   app.available = host => host === 'one';
@@ -4692,7 +4738,7 @@ test('home actions use the advertised owner and acknowledge only visible group m
 test('compose home filters and keep pinned tasks and teammate-owned work in their inbox sections', async t => {
   globalThis.harmonyPorts = {};
   t.after(() => { delete globalThis.harmonyPorts; });
-  const { homeTask, inboxGroups, readHomeDisplay, matchesHomeDisplay } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#home-display');
+  const { homeTask, inboxGroups, readHomeDisplay, matchesHomeDisplay } = loadBundle();
   const now = Date.UTC(2026, 0, 10);
   const task = { ...homeTask({ id: 'one', title: '[Schedule] Daily', source: 'scheduler', workingDir: '/common',
     agentKind: 'codex', updatedAt: new Date(now).toISOString(), pinnedAt: new Date(now).toISOString(),
@@ -4727,7 +4773,7 @@ test('keep a silently completed home task out of Pending from its persisted poli
 test('read the voice dictionary from its Host and reject a late reply after switching accounts', async t => {
   globalThis.harmonyPorts = {};
   t.after(() => { delete globalThis.harmonyPorts; });
-  const { Workspace } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#dictionary');
+  const { Workspace } = loadBundle();
   const app = new Workspace(() => {}, true);
   app.session = { id: 'account-a' };
   app.state.devices = [{id:'computer'}];
@@ -4882,6 +4928,7 @@ test('select models and configure a separate row in new and existing tasks', asy
       case 'maker:get-new-maker-defaults': return { selectedAgentKind: 'codex', model: legacy ? 'same' : '',
         providerId: legacy ? 'two' : '', permissionMode: 'ask' };
       case 'maker:list-available-agents': return ['codex'];
+      case 'maker:list-plugin-engines': return [];
       case 'maker:provider:list':
         if (legacy) throw Object.assign(new Error('unsupported directory'), { code: 'NOT_FOUND' });
         return { providers };
@@ -5166,7 +5213,7 @@ test('park accounts and restore across restarts without exposing tokens or delet
       if(invalid.has(refreshToken))throw Object.assign(Error('expired'),{httpStatus:401});
       return {membership:{id:refreshToken[0],displayName:refreshToken[0]},refreshToken:refreshToken+'x',accessToken:'fixture'};
     }};
-  const {Workspace}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64')+'#parked-accounts');
+  const {Workspace}=loadBundle();
   const make=async()=>{const w=new Workspace(()=>{});w.start=()=>{};await w.init({config:{language:'en'}});return w;};
   const a=await make();
   await a.accept({membership:{id:'A',displayName:'A'},refreshToken:'Ar',accessToken:'fixture'});
@@ -5196,7 +5243,7 @@ test('manage devices, usage, automations and advertised resources using the conf
       return {devices};
     },
     patchSelfName:async(id,name)=>{devices.find(d=>d.deviceId===id).name=name;edits.push(id);return {deviceId:id,name};}};
-  const {Workspace}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64')+'#manage-parity');
+  const {Workspace}=loadBundle();
   const app=new Workspace(()=>{});app.session={id:'owner'};app.id='phone';app.locale='en';app.token=async()=>'fixture';
   app.show({relay:'online',devices:[{id:'host',title:'Computer'}]});app.devices=async()=>{};app.forgetHost=async id=>edits.push(id);
   const items=(ids)=>ids.map(id=>({ref:{collectionId:'fixtures',kind:'note',id},display:{title:'Note '+id}}));
@@ -5260,7 +5307,7 @@ test('manage devices, usage, automations and advertised resources using the conf
 
 test('a project HTML page gets guarded local assets and drops requests after navigation',async t=>{
   globalThis.harmonyPorts={};t.after(()=>{delete globalThis.harmonyPorts;});
-  const {Workspace,HtmlPreview}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64')+'#html-assets');
+  const {Workspace,HtmlPreview}=loadBundle();
   const app=new Workspace(()=>{});app.session={id:'owner'};app.show({task:'task',device:'host',taskDirectory:'/project',taskTools:true,linked:true});
   const reads=[];app.invoke=async(channel,[op])=>{
     assert.equal(channel,'file-browser:remote-op');assert.equal(op.workdir,'/project/guide');reads.push(op.relPath);
@@ -5281,7 +5328,7 @@ test('a project HTML page gets guarded local assets and drops requests after nav
 
 test('group history failures use the selected language, including after a language change',async t=>{
   globalThis.harmonyPorts={request:async()=>({})};t.after(()=>{delete globalThis.harmonyPorts;});
-  const {Workspace,Companions,setFeedbackResources}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64')+'#localized-group');
+  const {Workspace,Companions,setFeedbackResources}=loadBundle();
   const {readFile}=await import('node:fs/promises');
   const catalogs={};let active='en_US';
   for(const lang of ['base','en_US','ja','de','fr','es','ko','zh_TW','lzh','pt_BR','pt_PT']){
@@ -5302,7 +5349,7 @@ test('group history failures use the selected language, including after a langua
 test('home drawer reads one usage snapshot, tracks real plugin badges and isolates accounts', async t => {
   globalThis.harmonyPorts = { saveSession: async () => {} };
   t.after(() => { delete globalThis.harmonyPorts; });
-  const { Workspace } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#home-drawer');
+  const { Workspace } = loadBundle();
   const app = new Workspace(() => {});
   const auth = membership => app.accept({ membership, accessToken:'fixture', refreshToken:'fixture' });
   await auth({ id:'owner', displayName:'Member', kind:'org', orgName:'Example', orgLogoUrl:'https://example.invalid/logo' });
@@ -5371,7 +5418,7 @@ test('home drawer reads one usage snapshot, tracks real plugin badges and isolat
 test('home row actions, snooze, compact fallback, Pi session tree and extra dirs stay scoped', async t => {
   globalThis.harmonyPorts = { saveSession: async () => {}, accountUrl: 'https://account.example.invalid' };
   t.after(() => { delete globalThis.harmonyPorts; });
-  const { Workspace } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#batch1');
+  const { Workspace } = loadBundle();
   const calls = [];
   let compactRejected = true;
   const app = new Workspace(() => {});
@@ -5512,7 +5559,7 @@ test('shared guest task detail, approvals, attachments and leave stay scoped', a
     },
   };
   t.after(() => { delete globalThis.harmonyPorts; });
-  const { Workspace } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#batch2');
+  const { Workspace } = loadBundle();
   const app = new Workspace(() => {});
   const peerCalls = [];
   app.session = { id: 'acct-guest', name: 'Guest' };
@@ -5706,7 +5753,7 @@ test('settings service handles voice dictionary CRUD, provider shares, gift card
     },
   };
   t.after(() => { delete globalThis.harmonyPorts; });
-  const { Workspace } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#batch3');
+  const { Workspace } = loadBundle();
   const app = new Workspace(() => {});
   app.session = { id: 'acct-3', name: 'Tester' };
   app.token = async () => 'tok-3';
@@ -5918,7 +5965,7 @@ test('management view supports peer update, machine status, session import and s
   let sessionJobPolls = 0;
   globalThis.harmonyPorts = { saveSession: async () => {} };
   t.after(() => { delete globalThis.harmonyPorts; });
-  const { Workspace } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#batch4');
+  const { Workspace } = loadBundle();
   const app = new Workspace(() => {});
   app.session = { id: 'acct-4' };
   app.directoryReady = true;
@@ -6094,7 +6141,7 @@ test('management view supports peer update, machine status, session import and s
 test('group profile management updates topic, description, assistant, avatar and revokes invites', async t => {
   globalThis.harmonyPorts = { saveSession: async () => {} };
   t.after(() => { delete globalThis.harmonyPorts; });
-  const { Workspace } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#batch5');
+  const { Workspace } = loadBundle();
   const app = new Workspace(() => {});
   const apiCalls = [];
   const room = { id: '11111111-1111-1111-1111-111111111111', host: '', group: true, lastInviteToken: 'a'.repeat(43) };
@@ -6105,7 +6152,7 @@ test('group profile management updates topic, description, assistant, avatar and
     supportsGroupAssistant: true, assistantEnabled: true, allowInvites: true,
     members: [{ id: '22222222-2222-2222-2222-222222222222', role: 'owner', kind: 'human' }],
   };
-  const { Companions } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#batch5c');
+  const { Companions } = loadBundle();
   const comps = new Companions(app);
   comps.open = room;
   comps.groupProfile = () => profile;
@@ -6149,7 +6196,7 @@ test('group profile management updates topic, description, assistant, avatar and
 test('plugin detail, readme, setup action and task plugin listing work end to end', async t => {
   globalThis.harmonyPorts = { saveSession: async () => {} };
   t.after(() => { delete globalThis.harmonyPorts; });
-  const { Workspace } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#batch6');
+  const { Workspace } = loadBundle();
   const app = new Workspace(() => {});
   const host = 'mac-6';
   app.session = { id: 'acct-6' };
@@ -6311,7 +6358,7 @@ test('taskPlugins reads effectiveEnabled with enabled fallback and pluginDetail 
 
 test('companion details handles profile, memories, import flow and voice call settings', async () => {
   globalThis.harmonyPorts = {};
-  const { Workspace } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#companion-details');
+  const { Workspace } = loadBundle();
   const app = new Workspace(() => {});
   const host = 'mac-companion';
   app.session = { id: 'owner' };
@@ -6622,7 +6669,7 @@ test('runProfileAction determines companion deletion by panel id instead of raw.
 test('home inbox parity: schedule follow-up, failed run status, worker filtering, muted/silent turns and archivedAt sort', async t => {
   globalThis.harmonyPorts = {};
   t.after(() => { delete globalThis.harmonyPorts; });
-  const { Workspace, inboxGroups } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64') + '#inbox-parity');
+  const { Workspace, inboxGroups } = loadBundle();
   const host = 'mac-inbox';
   const rows = [
     { id: 'cron-run', title: '[Schedule] Daily Check', source: 'scheduler', status: 'active', workingDir: '/repo', inboxHandledAt: null, lastActivityAt: '2026-12-06T09:00:00.000Z', updatedAt: '2026-12-06T09:00:00.000Z' },
@@ -6659,7 +6706,7 @@ test('home inbox parity: schedule follow-up, failed run status, worker filtering
       }
       if (channel === 'maker:list-active') {
         return { ok: true, result: { format: 'active-sessions-v2', sessions: [
-          { sessionId: 'muted-error', isTurnRunning: false, activityPhase: 'error', activityAttention: true },
+          { sessionId: 'muted-error', isTurnRunning: false, activityPhase: 'error', activityAttention: true, updatedAt: Date.now() - 60_000 },
         ] } };
       }
       if (channel === 'maker:schedule:list') {

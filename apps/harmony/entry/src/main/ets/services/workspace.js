@@ -1,14 +1,16 @@
 import { roomMentionRoster } from './roomMentions';
-import { CONTROLLER_CAPABILITIES, getControllerAppVersion, openControllerLink, setControllerAppVersion } from './controllerLink';
+import { harmonyTransferCodec } from './transferCodec';
+import { readComposerPlugins, invalidateComposerPlugins } from './composerPlugins';
+import { controllerCapabilitiesFor, getControllerAppVersion, openControllerLink, setControllerAppVersion } from './controllerLink';
 import { MobileVoiceCallController, DL_VOICE_CALL_EVENT_CHANNEL } from './protocol.generated';
-import { resolveHomeAvatarConnection } from './protocol.generated';
+import { resolveHomeAvatarConnection, resolveHomeAvatarNoticeState } from './protocol.generated';
 import { HomeManagement, managementText } from './homeManagement';
 import { GuestTasks } from './guestTasks';
 import { SettingsService } from './settingsService';
 import { CompanionDetailsService } from './companionDetails';
 import { isMobilePlatform, deviceDisplayName, compareDevicesByName, toDeviceListItems, serializeAtResource, SHARED_TASK_CAPABILITY, sharedTaskInvitationServer } from './protocol.generated';
 import { TaskPrompt, TaskRunMetrics } from './taskComposerInfo';
-import { resolveWorktreeEligibility, buildWorktreeCreateRequest, parseWorktreeCreateResult, RICH_ANSWER_CALL_CHANNEL } from './protocol.generated';
+import { resolveWorktreeEligibility, buildWorktreeCreateRequest, parseWorktreeCreateResult, onDemandWorktreeRequest, RICH_ANSWER_CALL_CHANNEL } from './protocol.generated';
 import { TaskAnswerCards } from './richCards';
 import { queueProjection } from './taskInputActions';
 import { TaskActions } from './taskActions';
@@ -16,7 +18,7 @@ import { isLocalOnlyProviderForAgent, isSubscriptionDirectRoute, boundAgentRefer
 import { pendingQuestionLinks, questionHistoryLinks, questionFollowUpInput } from './taskQuestions';
 import { TaskTimeline } from './taskTimeline';
 import { DEVICE_LINK_CAPABILITY_HISTORY_VIEW_V1, projectDirectoryName } from './protocol.generated';
-import { desktopViewer, defaultProjectMark, projectMark, readTaskFiles, TaskFileSearch, taskMedia } from './taskTools';
+import { absMedia, defaultProjectMark, desktopViewer, projectMark, readAbsFile, readTaskFiles, remoteTerminalClient, TaskFileSearch, taskMedia } from './taskTools';
 import { cachedWorkRow, taskWorkRows } from './taskWork';
 import { TaskPlanStream } from './taskPlanStream';
 import { HOME_LIST_FOCUS_REUSE_MAX_MS, PeerRecoveryScheduler, isScopedPeer, isTransientRemoteError, isOptimisticConnectionError } from './protocol.generated';
@@ -25,26 +27,69 @@ import { conversationRows } from './companionTimeline';
 import { editAttachments, updateEditRanges } from './messageEdit';
 import { Companions, resolveCompanion } from './companions';
 import { HomeDevices } from './homeDevices';
-import { readHomeDisplay, homeTask, cachedHomeTitle, isHomeTaskListSession } from './homeList';
+import { readHomeDisplay, homeTask, cachedHomeTitle, canMarkTaskUnread, isHomeTaskListSession } from './homeList';
 import { modelBrand, providerBrand } from './modelBrand';
-import { mergeRetainedCatalog, missingPickerChannel, modelControls, modelParameters, needsRetainedModel, orderProviderCatalog, retainedRoute, selectedModel } from './modelPicker';
+import { mergeRetainedCatalog, missingPickerChannel, modelControls, modelParameters, needsRetainedModel, normalizePluginEngineOptions, orderProviderCatalog, retainedRoute, selectedModel } from './modelPicker';
 import { buildFavoriteMutation, buildUnifiedPickerCatalog, computeModelWarning, formatContextWindow, MODEL_GROUPS_FILTER_ID, normalizeFavorites, normalizeModelGroups, normalizePluginEngines, pluginEnginePermissionModes, providerDisplayTitle, providerSectionTitle, safeParseFavorites } from './unifiedModelPicker';
 import { messageMedia } from './media';
 import { openCache } from './cache';
-import { approvalKey, messageFileTarget, taskPage, messageActionRows, mergePage, presentCards, questionAnswer, decisionFor } from './taskModel';
+import { approvalKey, attachMemoryReceipts, attachSessionLinkTitles, hasTrailingSafetyRefusal, messageFileTarget, parseSessionLinkTarget, taskPage, messageActionRows, mergePage, presentCards, questionAnswer, decisionFor, enrichCompanionRows } from './taskModel';
+import { createPrReadSupport } from './prReadSupport';
+import { MOBILE_DEVICE_LINK_TIMING, hardenDeviceLinkClient, isBlockingConnectionIssue, shouldSuppressTransientDisconnect } from './deviceLinkStability';
 import util from '@ohos.util';
 import { TaskTextStream } from './taskTextStream';
-import { CINDY_MAKE_ENABLED, isCindyMakeSource, isTeammateTask, consumeRemoteSessionSync, ambiguousBotGroupMentionLabels, resolveBotGroupMentions, retainBotGroupTrackedMentions, readChatReplyQuote, resolveRemoteInvokeTimeoutMs, buildTaskDeepLink, patchSessionWithDeleteTarget, isSharedTaskPeer, mobileSessionBulkPatch, normalizeScheduleList, buildMobileModelSections, flattenProviderSections, actualSourceIdForModel, nativeDefaultSourceId, modelKey, modelNeedsReselection, mobileQuotaSource, MODEL_FAVORITES_GET, MODEL_FAVORITES_APPLY, parseModelFavorites, providerPickerListArgs, deviceLinkApiBaseUrl, DeviceLinkClient, DEVICE_LINK_MEDIA_FETCH_CHANNEL, isPayloadDesktopLocalMediaUrl, buildLegacyAttachmentOssRef, parseAttachmentOssRef, isSharedTaskMediaKey, permissionModeOrAsk, isTurnContinuationBoundaryEvent, dbToMakerAgentKind, dbToMakerEngineKind } from './protocol.generated';
+import { CINDY_MAKE_ENABLED, isCindyMakeSource, isTeammateTask, parseSessionDeepLinkUrl, consumeRemoteSessionSync, ambiguousBotGroupMentionLabels, resolveBotGroupMentions, retainBotGroupTrackedMentions, readChatReplyQuote, resolveRemoteInvokeTimeoutMs, buildTaskDeepLink, patchSessionWithDeleteTarget, isSharedTaskPeer, mobileSessionBulkPatch, normalizeScheduleList, buildMobileModelSections, flattenProviderSections, unifiedModelEntries, withEffectiveModelContextWindows, isModelVisible, actualSourceIdForModel, nativeDefaultSourceId, modelKey, modelNeedsReselection, mobileQuotaSource, MODEL_FAVORITES_GET, MODEL_FAVORITES_APPLY, parseModelFavorites, providerPickerListArgs, deviceLinkApiBaseUrl, DeviceLinkClient, DEVICE_LINK_MEDIA_FETCH_CHANNEL, isPayloadDesktopLocalMediaUrl, buildLegacyAttachmentOssRef, parseAttachmentOssRef, isSharedTaskMediaKey, permissionModeOrAsk, isTurnContinuationBoundaryEvent, dbToMakerAgentKind, dbToMakerEngineKind, MAKER_EVENT_BATCH_CHANNEL, projectionContainsInput, remoteInputRefusal } from './protocol.generated';
 import { accountUrl, directoryUrl, relayUrl, request, patchSelfName, deviceIdentity, homeDisplayPreferences, readSession, saveSession, createSocket } from './platform';
 
 import { authorize, cancelAuthorization, consumeAuthorization, listenForWant, pendingAuthorization } from './sso';
 
-const taskView = { goalTitle:'', goalStatus:'', collabActive:false, queue:[], taskError: undefined, taskItem: undefined, sideAvailable:false, canMove:false, planEnabled:false, sideParent:undefined, extraDirs:[], completionRevision: 0, terminalError: false, metrics: undefined, prompt: '', taskDirectory: undefined, taskMark: undefined, taskTools: false, dialogue: false, companionQuote: undefined, canEditHistory: false, editingMessage: '', editFileCount: 0, editRecoverable: false, editSubmitting: false, queuedInputs: 0, taskCompanion: undefined, legacyPicker: false, agent: '', model: '', modelInfo: undefined, modelWarning: '', agentDeviceId: '', modelGroupId: '', modelGroupName: '', effort: '', fastMode: false, provider: '', permission: '', voicePreview: '', voiceCaret: undefined, pendingUploads: [], pickingFiles: false, waitingToCreate: false, failedFile: '', task: '', messages: [], live: '', draft: '', cards: [], running: false,
-  attachments: [], transfer: '', uploadPending: false, voice: '', activity: '', hasOlder: false, paused: false, retryable: false, delivery: '' };
+const taskView = { goalTitle:'', goalStatus:'', collabActive:false, queue:[], taskError: undefined, taskItem: undefined, steerUnsupported:false, sendingMessage:undefined, safetyRefusal:false, sideAvailable:false, canMove:false, planEnabled:false, sideParent:undefined, extraDirs:[], completionRevision: 0, terminalError: false, metrics: undefined, prompt: '', taskDirectory: undefined, taskWorkdir: '', taskRemoteHostId: '', taskMark: undefined, taskTools: false, dialogue: false, companionQuote: undefined, canEditHistory: false, editingMessage: '', editFileCount: 0, editRecoverable: false, editSubmitting: false, queuedInputs: 0, taskCompanion: undefined, legacyPicker: false, agent: '', model: '', modelInfo: undefined, modelWarning: '', agentDeviceId: '', modelGroupId: '', modelGroupName: '', effort: '', fastMode: false, provider: '', permission: '', voicePreview: '', voiceCaret: undefined, pendingUploads: [], pickingFiles: false, waitingToCreate: false, failedFile: '', task: '', messages: [], live: '', draft: '', cards: [], running: false,
+  attachments: [], transfer: '', uploadPending: false, voice: '', activity: '', hasOlder: false, loadingHistory: false, taskHydrated: false, paused: false, retryable: false, delivery: '' };
 const sortHomeDevices = rows => rows.slice().sort((a, b) =>
   (!!a.offline !== !!b.offline ? (a.offline ? 1 : -1) : compareDevicesByName({ name: a.title || '', deviceId: a.id }, { name: b.title || '', deviceId: b.id })));
 const companionDisplayDefaults = { companionsCollapsed: false, showCollapsedCompanionAvatars: true };
-const hostView = { ...taskView, device: '', tasks: [], linked: false, moreTasks: false };
+const hostView = { ...taskView, device: '', tasks: [], linked: false, reconnecting: false, displayedLinkNotice: 'none', moreTasks: false };
+
+function isTransientRecoveryError(error) {
+  if (!error) return false;
+  if (isTransientRemoteError(error)) return true;
+  const code = error.code;
+  if (['NOT_CONNECTED', 'LINK_NOT_OPEN', 'BACKPRESSURE', 'TIMEOUT', 'INVOKE_TIMEOUT', 'PEER_DISCONNECTED', 'LINK_CLOSED', 'DEVICE_OFFLINE'].includes(code)) return true;
+  const msg = typeof error.message === 'string' ? error.message : '';
+  return /任务连接已变更|电脑连接已变更|not connected|socket.*closed|timed? ?out/i.test(msg);
+}
+
+const BUILTIN_AGENTS = ['codex', 'claude-code', 'pi'];
+const selectableBuiltInAgent = kind => kind === 'cc' ? 'claude-code' : BUILTIN_AGENTS.includes(kind) ? kind : '';
+function safeProviderPickerListArgs(agent, providerId, modelId) {
+  const builtIn = selectableBuiltInAgent(agent);
+  if (!builtIn || typeof modelId !== 'string' || !modelId) return providerPickerListArgs();
+  const normalizedProvider = typeof providerId === 'string' && providerId ? providerId : null;
+  return providerPickerListArgs({ agent: builtIn, providerId: normalizedProvider, modelId });
+}
+const MAX_DIAGNOSTIC_LOGS = 120;
+function sanitizeDiagText(value) {
+  return String(value ?? '')
+    .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}/g, '[JWT_REDACTED]')
+    .replace(/\b(\+?86)?(1[3-9]\d)\d{4}(\d{4})\b/g, (_, p, h, t) => `${p || ''}${h}****${t}`)
+    .slice(0, 260);
+}
+function isSafeProjectionAccepted(projection, clientId) {
+  if (!projection || typeof projection !== 'object' || !clientId) return false;
+  return projectionContainsInput({
+    ...projection,
+    pendingQueue: Array.isArray(projection.pendingQueue) ? projection.pendingQueue : [],
+    ...(Array.isArray(projection.deliveryReceipts) ? { deliveryReceipts: projection.deliveryReceipts } : { deliveryReceipts: undefined }),
+  }, clientId);
+}
+function isPreAcceptanceEnqueueRefusal(error) {
+  if (!error || error.inFlight === true) return false;
+  if (['PERMISSION_DENIED', 'INVALID_PARAMS', 'CHANNEL_NOT_ALLOWED', 'DEVICE_LINK_CHANNEL_NOT_ALLOWED',
+    'REMOTE_DISABLED', 'UNSUPPORTED_CAPABILITY'].includes(error.code)) return true;
+  const raw = typeof error.remoteMessage === 'string' && error.remoteMessage ? error.remoteMessage : String(error.message || '');
+  return remoteInputRefusal(raw) !== undefined;
+}
 
 function displayName(uri, limit = 80) {
   try { return decodeURIComponent(uri.split(/[?#]/)[0].split('/').pop()).replace(/[\u0000-\u001f]/g, '').slice(0, limit); }
@@ -68,8 +113,12 @@ function preferenceState(row, intent) {
 }
 
 export class Workspace {
-  constructor(changed, taskHome = false) {
+  constructor(changed, taskHome = false, options = {}) {
     this.taskHome = taskHome;
+    this.streamCoalesceMs = Number.isFinite(options?.streamCoalesceMs) ? Math.max(0, options.streamCoalesceMs) : 0;
+    this.streamFlushTimer = null;
+    this.streamPendingActive = false;
+    this.lastStreamFlushAt = 0;
     this.home = taskHome ? new HomeDevices(this) : null;
     this.openWork = new Set();
     this.management=new HomeManagement(this);
@@ -84,8 +133,27 @@ export class Workspace {
     this.pictureAssets = new Map();
     this.recentImages = new Map();
     this.historyThumbnails = new Map();
+    this.taskSnapshotCache = new Map();
+    this.localEntryBudgetMs = 40;
     this.thumbnailQueue = Promise.resolve();
+    this.modelBackoff = new Map();
+    this.prReadSupport = createPrReadSupport();
+    this.prLinkGeneration = new Map();
+    this.recentProjectsCache = new Map();
+    this.avatarNoticeDelayMs = 3000;
+    this.avatarNoticeReady = false;
+    this.avatarNoticeTimer = null;
+    this.linkNoticeReady = false;
+    this.linkNoticeTimer = null;
+    this.linkedWaiters = new Set();
+    this.bgStopGraceMs = 8000;
+    this.bgSuspendSuspectMs = 10000;
+    this.bgStopTimer = null;
+    this.backgroundedAt = 0;
+    this.stoppedForBackground = false;
+    this.streamPreservedAcrossReconnect = false;
     this.changed = changed;
+    this.diagnosticLogs = [];
     this.version = 0;
     this.navigationEpoch = 0;
     this.voiceTake = 0;
@@ -108,7 +176,8 @@ export class Workspace {
         if ((o.remoteDeviceId || '') !== remoteDeviceId) return false;
         if (o.kind === 'plugin') return agent === 'acp' && o.provider === provider && o.model === model;
         if (agent === 'acp' && o.kind) return false;
-        const agentMatch = !o.agent || o.agent === agent || agent === this.modelOptionsAgent;
+        const optAgent = o.agent || o.targetAgent;
+        const agentMatch = !optAgent || optAgent === agent || agent === this.modelOptionsAgent;
         return agentMatch && o.model === model &&
           (o.provider ? (provider ? o.provider === provider : o.activeSource) : o.runtimeProvider === (provider || ''));
       });
@@ -162,32 +231,58 @@ export class Workspace {
       patch.editSubmitting = false;
       this.timeline?.view.setNetworkAvailable(false);
     } else if (patch.linked === true) {
+      patch.reconnecting = false;
       this.timeline?.view.setNetworkAvailable(true);
     }
     const wasRunning = this.state.running;
-    if (patch.linked === false || ('task' in patch && patch.task !== this.state.task) || ('device' in patch && patch.device !== this.state.device)) {
+    const preserveStreamOnReconnect = patch.linked === false && patch.reconnecting === true &&
+      !('task' in patch && patch.task !== this.state.task) &&
+      !('device' in patch && patch.device !== this.state.device);
+    if ((patch.linked === false && !preserveStreamOnReconnect) || ('task' in patch && patch.task !== this.state.task) || ('device' in patch && patch.device !== this.state.device)) {
+      this.clearStreamFlush();
+      this.lastStreamFlushAt = 0;
+      this.streamPreservedAcrossReconnect = false;
       this.textStream = new TaskTextStream();
       this.planStream = new TaskPlanStream();
+    } else if (preserveStreamOnReconnect) {
+      this.clearStreamFlush();
+      if (this.textStream.pending.size) this.streamPreservedAcrossReconnect = true;
     }
     if (patch.messages) patch.messages = this.textStream.acceptHistory(patch.messages);
     if (patch.running === false) this.textStream.finish();
     patch.live = this.textStream.live;
     if (('task' in patch && patch.task !== this.state.task) || ('device' in patch && patch.device !== this.state.device)) this.openWork.clear();
     Object.assign(this.state, patch);
-    if ('devices' in patch || 'relay' in patch || 'account' in patch || 'networkUnavailable' in patch || 'connectionSignal' in patch) {
+    if (this.state.sendingMessage?.id) {
+      const sendingId = this.state.sendingMessage.id;
+      const landed = this.state.queue?.some(r => r.id === sendingId) ||
+        this.state.messages?.some(m => m.clientId === sendingId || m.id === sendingId);
+      if (landed || !this.state.task || (!this.state.linked && !this.state.reconnecting)) {
+        this.state.sendingMessage = undefined;
+      }
+    }
+    if ('devices' in patch || 'relay' in patch || 'account' in patch || 'networkUnavailable' in patch || 'connectionSignal' in patch || 'linked' in patch || 'reconnecting' in patch || 'device' in patch) {
       const devices = this.directoryReady ? this.state.devices : [];
       const issueKind = this.client?.getConnectionIssue?.()?.kind || '';
       this.state.connectionIssue = issueKind;
       this.state.avatarConnection = resolveHomeAvatarConnection(this.state.networkUnavailable === true, this.state.relay || 'connecting',
         issueKind || undefined, devices.map(row => ({ canOpen: !row.offline, device: { deviceId: row.id } })),
         id => this.homePresence?.get(id) ?? true);
+      this.syncAvatarConnectionNotice();
+      this.syncLinkNotice();
     }
+    if (this.state.linked && this.ready) this.notifyLinkedWaiters(true);
     if (this.home) {
       const live = [...this.home.peers.values()].filter(peer => peer.loaded);
       this.state.liveHosts = live.map(peer => peer.id);
     }
     const running = this.state.running;
+    const hasSessionLinks = (this.visibleMessages || this.state.messages || []).some(row => {
+      const text = row?.messageText ?? row?.title;
+      return typeof text === 'string' && text.includes('://session/');
+    });
     const refreshActions = patch.messages || wasRunning !== running || 'linked' in patch || 'taskCompanion' in patch ||
+      'showReplyTargets' in patch || ((this.state.taskCompanion || this.botSession || hasSessionLinks) && ('companions' in patch || 'homeIndex' in patch || 'tasks' in patch)) ||
       patch.cards || patch.queue || 'canEditHistory' in patch;
     if (refreshActions) {
       const writable = this.state.linked && !isSharedTaskPeer(this.state.device);
@@ -196,9 +291,25 @@ export class Workspace {
       this.visibleMessages = messageActionRows(rows, running, writable && !this.companion && !this.botSession,
         writable && this.state.canEditHistory && !this.state.cards.length,
         this.pendingQuestionsKnown ? new Set(this.state.cards.filter(card => card.kind === 'ask_user_question').map(card => card.id)) : undefined, this.questionOrigin);
-      if (this.state.taskCompanion) this.visibleMessages = conversationRows(this.visibleMessages, this.locale, true, true);
-      else this.visibleMessages = taskWorkRows(this.visibleMessages, running, this.openWork, this.locale, this.state.hasOlder);
+      this.visibleMessages = taskWorkRows(this.visibleMessages, running, this.openWork, this.locale, this.state.hasOlder);
+      if (this.state.taskCompanion) {
+        this.visibleMessages = conversationRows(this.visibleMessages, this.locale, true, true);
+      }
+      const taskPool = this.state.homeIndex?.length
+        ? (this.state.tasks?.length ? [...this.state.homeIndex, ...this.state.tasks] : this.state.homeIndex)
+        : (this.state.tasks || []);
+      if (this.state.taskCompanion || this.botSession) {
+        this.visibleMessages = enrichCompanionRows(this.state.messages, this.visibleMessages, {
+          showReplyTargets: this.state.showReplyTargets === true,
+          companions: this.state.companions,
+          tasks: taskPool,
+          ownerName: this.state.account || '你',
+        });
+      }
+      this.visibleMessages = attachMemoryReceipts(this.state.messages, this.visibleMessages);
+      this.visibleMessages = attachSessionLinkTitles(this.visibleMessages, taskPool, this.state.companions);
     }
+    this.state.safetyRefusal = !running && hasTrailingSafetyRefusal(this.state.messages);
     if (refreshActions || this.questionStreamBlock !== this.textStream.current || this.questionStreamCount !== this.textStream.pending.size) {
       this.questionStreamBlock = this.textStream.current;
       this.questionStreamCount = this.textStream.pending.size;
@@ -244,9 +355,12 @@ export class Workspace {
             const file = await this.previewMedia(src,kind === 'image');
             guard(); return {url:file.uri};
           }
-          const target = messageFileTarget(src,this.state.taskDirectory);
+          const target = messageFileTarget(src, this.state.taskDirectory || this.state.taskWorkdir || '', true);
           if (!target || target.type !== 'file') throw new Error('INVALID_PREVIEW');
-          return this.taskMedia(target.relPath,kind,visible,onCancel);
+          if (target.outsideWorkdir || !this.state.taskDirectory || !this.state.taskTools) {
+            return this.absMedia(target.absPath, kind, visible, onCancel);
+          }
+          return this.taskMedia(target.relPath, kind, visible, onCancel);
         }, isSharedTaskPeer(this.state.device) ? undefined : async request => {
           this.guard(version);
           if (!this.ready || !this.state.linked || !this.state.task || this.botSession) throw feedbackError('action_unavailable');
@@ -408,7 +522,17 @@ export class Workspace {
   setNetworkUnavailable(value) {
     const wasDown = this.state.networkUnavailable;
     if (wasDown !== value) this.show({ networkUnavailable: value });
-    if (wasDown && !value && !this.backgrounded) this.client?.notifyNetworkChanged?.({ urgent: true });
+    if (wasDown && !value && !this.backgrounded) {
+      this.lastNetworkSwitchAt = Date.now();
+      this.client?.notifyNetworkChanged?.({ urgent: true });
+    }
+  }
+  notifyNetworkChanged() {
+    if (this.backgrounded || this.state.networkUnavailable || !this.client) return;
+    const now = Date.now();
+    if (now - (this.lastNetworkSwitchAt || 0) < 500) return;
+    this.lastNetworkSwitchAt = now;
+    this.client.notifyNetworkChanged?.({ urgent: true });
   }
   setLocale(locale) {
     if (!locale || locale === this.locale) return;
@@ -421,17 +545,27 @@ export class Workspace {
     setControllerAppVersion(this.native?.readAppVersion?.() || context?.applicationInfo?.versionName);
     setFeedbackResources(context.resourceManager);
     this.locale = locale || context.config?.language || 'zh-CN';
-    try { this.state.promptEnabled = homeDisplayPreferences(context).getSync('prompt-enabled', true) === true; }
-    catch { this.state.promptEnabled = false; }
+    try {
+      const prefs = homeDisplayPreferences(context);
+      this.state.promptEnabled = prefs.getSync('prompt-enabled', true) === true;
+      this.state.showReplyTargets = prefs.getSync('companion-reply-target.v1', false) === true;
+    } catch {
+      this.state.promptEnabled = false;
+      this.state.showReplyTargets = false;
+    }
     if (this.native?.readPushPreview) {
       try { this.show({ pushPreview: this.native.readPushPreview(context) }); }
       catch (error) { this.show({ pushPreview: false }); this.report(error); }
     }
-    this.cache = await openCache(context);
-    this.id = await deviceIdentity(context);
-    const saved = await readSession('cn.account-list');
+    const [cache, id, saved, session] = await Promise.all([
+      openCache(context),
+      deviceIdentity(context),
+      readSession('cn.account-list'),
+      readSession(),
+    ]);
+    this.cache = cache;
+    this.id = id;
     this.savedAccounts = Array.isArray(saved) ? saved.filter(row => row && typeof row.id === 'string' && typeof row.title === 'string') : [];
-    const session = await readSession();
     if (session) {
       this.session = session;
       this.start();
@@ -440,8 +574,10 @@ export class Workspace {
     }
     this.showSavedAccounts();
     if (this.native) {
-      await this.native.cleanStaging(context);
       this.native.listen(event => this.external(event));
+      if (typeof this.native.cleanStaging === 'function') {
+        Promise.resolve().then(() => this.native?.cleanStaging?.(context)).catch(() => {});
+      }
     }
     listenForWant(uri => {
       this.callbackQueue = (this.callbackQueue || Promise.resolve()).then(() => this.finishSSO(uri)).catch(e => this.report(e));
@@ -655,12 +791,20 @@ export class Workspace {
   changeHomeDisplay(options) {
     if (!this.session || !this.homePreferences) return;
     const owner = this.session.id;
+    const prevInbox = this.state.homeDisplay?.inbox === true;
     const serialized = JSON.stringify(options);
     const homeDisplay = readHomeDisplay(serialized);
     this.homePreferences.putSync(owner + '/list-display', JSON.stringify(homeDisplay));
     this.show({ homeDisplay });
     this.home?.refreshRemoteWorkersForLeadDevice();
+    if (homeDisplay.inbox !== prevInbox) {
+      this.home?.sync(false, false);
+    }
     this.homePreferences.flush().catch(e => { if (this.session?.id === owner) this.report(e); });
+  }
+  async applyHostProjectOrder(host, projectOrder, manualProjects) {
+    if (!this.home || !host) return false;
+    return this.home.applyProjectOrder(host, projectOrder, manualProjects);
   }
   setCompanionDisplay(key, value) {
     const owner = this.session?.id;
@@ -673,13 +817,22 @@ export class Workspace {
   }
   start() {
     this.client?.stop();
-    const client = new DeviceLinkClient({
+    const client = hardenDeviceLinkClient(new DeviceLinkClient({
       getWsUrl: () => relayUrl, getToken: () => this.token(), createWebSocket: createSocket,
+      transferCodec: harmonyTransferCodec,
+      timing: { ...MOBILE_DEVICE_LINK_TIMING },
       ...(this.home ? { peerFailurePolicy: 'isolate-peer', backoffOfflineLinkOpen: true } : {}),
       getHello: () => ({ deviceName: 'Cindy HarmonyOS', platform: 'harmonyos', capabilities:[SHARED_TASK_CAPABILITY], app: 'cindy', appVersion: getControllerAppVersion(), remoteControlEnabled: false, busy: false }),
-      logger: { debug() {}, info() {}, warn() {}, error() {} }
-    });
+      logger: {
+        debug() {},
+        info: (msg) => { if (typeof msg === 'string' && /(connected|hello|reset|reopen)/i.test(msg)) this.recordDiagnostic('info', 'dl', msg); },
+        warn: (msg) => this.recordDiagnostic('warn', 'dl', msg),
+        error: (msg) => this.recordDiagnostic('error', 'dl', msg),
+      }
+    }));
     this.client = client;
+    this.modelBackoff?.clear();
+    invalidateComposerPlugins();
     this.homePresence = new Map();
     this.suppressedPeers = new Set();
     this.peerRecovery = new PeerRecoveryScheduler(id => this.restoreHomePeer(client, id));
@@ -712,8 +865,43 @@ export class Workspace {
     }).catch(e => { if (client === this.client) this.report(e); });
     client.onStatusChange(status => {
       if (this.client !== client) return;
+      const wasOnline = this.state.relay === 'online';
+      const hadActiveLink = !!(this.state.device && (this.state.linked || this.state.reconnecting));
+      const blocking = isBlockingConnectionIssue(client.getConnectionIssue?.()?.kind);
+      if (status !== 'online') {
+        const transientReconnect = !blocking && (wasOnline || hadActiveLink || !!this.state.reconnecting);
+        if (wasOnline || this.state.linked || this.home?.peers?.size) {
+          this.version++;
+          this.callController?.handleHostDisconnected();
+          this.clearModelBackoff();
+          invalidateComposerPlugins();
+          this.directoryReady = false;
+          this.directoryRead = this.directoryFlight = undefined;
+          this.homeReturn = undefined;
+          this.homePresence.clear();
+          this.peerRecovery.clear();
+          this.cancelDiscovery();
+          this.home?.clear(false);
+          this.ready = false;
+          this.cancelVoice();
+          this.cancelTransfer();
+          this.discardFailed();
+          if (this.guestTasks.active) { this.guestTasks.lost(); }
+        }
+        this.show({
+          relay: status,
+          linked: false,
+          reconnecting: transientReconnect,
+          manualUnsyncedHosts: [],
+          ...(transientReconnect ? {} : { cards: [], running: false, activity: '', paused: false }),
+        });
+        return;
+      }
       this.version++;
-      this.callController?.handleHostDisconnected();
+      if (this.avatarNoticeTimer) { clearTimeout(this.avatarNoticeTimer); this.avatarNoticeTimer = null; }
+      this.avatarNoticeReady = false;
+      this.clearModelBackoff();
+      invalidateComposerPlugins();
       this.directoryReady = false;
       this.directoryRead = this.directoryFlight = undefined;
       this.homeReturn = undefined;
@@ -725,10 +913,16 @@ export class Workspace {
       this.cancelVoice();
       this.cancelTransfer();
       this.discardFailed();
-      if(status!=='online' && this.guestTasks.active) { this.guestTasks.lost(); }
-      this.show({ relay: status, linked: false, cards: [], running: false, activity: '', paused: false,
-        ...(status !== 'online' ? { manualUnsyncedHosts: [] } : {}) });
-      if (status === 'online') this.recover().catch(e => { if (this.client === client) this.report(e); });
+      const preserveVisual = hadActiveLink && !blocking;
+      this.show({
+        relay: status,
+        linked: false,
+        reconnecting: preserveVisual,
+        ...(preserveVisual ? {} : { cards: [], running: false, activity: '', paused: false }),
+      });
+      this.recover().catch(e => {
+        if (this.client === client && !isTransientRecoveryError(e)) this.report(e);
+      });
     });
     client.onFrame(env => {
       if (client !== this.client || !env.src) return;
@@ -738,10 +932,30 @@ export class Workspace {
       }
       if (env.kind !== 'push') return;
       const { channel, payload } = env.payload || {};
-      if (channel === 'maker:remote-resources:changed' && payload?.collectionId === 'plugins') this.management.drawer.invalidatePlugins(env.src);
+      if (channel === MAKER_EVENT_BATCH_CHANNEL) {
+        const events = Array.isArray(payload?.events) ? payload.events : [];
+        if (this.guestTasks.active) {
+          for (const item of events) {
+            if (!item) continue;
+            const unpacked = item.sessionId ? item : { ...item, sessionId: payload?.sessionId };
+            this.guestTasks.changed(env.src, 'maker:event', unpacked);
+          }
+        }
+        if (env.src === this.state.device && this.state.task && this.state.linked) {
+          const matching = events
+            .filter(item => item && (item.sessionId || payload?.sessionId) === this.state.task)
+            .map(item => item.sessionId ? item : { ...item, sessionId: payload?.sessionId });
+          if (matching.length) this.push(MAKER_EVENT_BATCH_CHANNEL, { sessionId: this.state.task, events: matching });
+        }
+        return;
+      }
+      if (channel === 'maker:remote-resources:changed' && payload?.collectionId === 'plugins') {
+        this.management.drawer.invalidatePlugins(env.src);
+        invalidateComposerPlugins({ owner: this.session?.id, host: env.src });
+      }
       this.guestTasks.changed(env.src,channel,payload);
       if(channel===DL_VOICE_CALL_EVENT_CHANNEL)this.callPush?.(env.src,payload);
-      this.home?.push(env.src, channel, payload);
+      this.home?.push(env.src, channel, payload, env.payload);
       if (env.src !== this.state.device) return;
       if (this.state.task && this.state.linked && payload?.sessionId === this.state.task) this.push(channel, payload);
     });
@@ -760,6 +974,8 @@ export class Workspace {
         !this.home?.peers.get(id)?.opened && !(selected && this.state.linked)) return;
     if (selected) this.callController?.handleHostDisconnected();
     this.home?.drop(id);
+    this.clearModelBackoff(id);
+    invalidateComposerPlugins({ owner: this.session?.id, host: id });
     if (reason === 'revoked' || reason === 'toggle-off') {
       this.forgetHost(id).catch(error => this.report(error));
       return;
@@ -768,8 +984,19 @@ export class Workspace {
       this.version++;
       this.ready = false;
       this.cancelVoice(); this.cancelTransfer(); this.discardFailed();
-      this.show({ linked: false, cards: [], running: false, paused: false, activity: '', live: '',
-        error: this.state.task || this.newDraft ? feedbackText('host_disconnected') : '' });
+      const suppressError = shouldSuppressTransientDisconnect({
+        networkUnavailable: this.state.networkUnavailable === true,
+        relay: this.state.relay,
+        issueKind: this.client?.getConnectionIssue?.()?.kind,
+        confirmedHostOffline: reason === 'offline',
+      });
+      const transientReconnect = suppressError && reason !== 'offline';
+      this.show({
+        linked: false,
+        reconnecting: transientReconnect,
+        ...(transientReconnect ? {} : { cards: [], running: false, paused: false, activity: '', live: '' }),
+        error: !suppressError && (this.state.task || this.newDraft) ? feedbackText('host_disconnected') : '',
+      });
     } else if (this.home) this.show({});
     if (reason === 'transport-timeout') this.requestPeerRecovery(id);
     else this.peerRecovery?.cancel(id);
@@ -785,12 +1012,24 @@ export class Workspace {
     if (!current()) return { retry: false };
     const version = this.version;
     try {
-      if (this.home) await this.home.load(id, this.state.unsyncedHosts?.includes(id));
-      if (current() && this.version === version && this.state.device === id) {
-        if (!this.state.linked) await this.connectDevice(id, version);
-        this.guard(version);
-        if (this.state.task && !this.ready) await this.attachTask(version);
-        else if (this.newDraft && !this.state.agent) await this.configureNew();
+      const fastTask = !!(this.home && this.state.device === id && this.state.task && !this.state.linked);
+      if (fastTask) {
+        await this.home.ensureLink(id);
+        const homeSync = this.home.load(id, this.state.unsyncedHosts?.includes(id)).catch(() => {});
+        if (current() && this.version === version && this.state.device === id) {
+          const tasks = (this.state.homeIndex || []).filter(row => row.host === id);
+          this.show({ tasks, linked: true, reconnecting: false, error: '' });
+          if (this.state.task && !this.ready) await this.attachTask(version);
+        }
+        await homeSync;
+      } else {
+        if (this.home) await this.home.load(id, this.state.unsyncedHosts?.includes(id));
+        if (current() && this.version === version && this.state.device === id) {
+          if (!this.state.linked) await this.connectDevice(id, version);
+          this.guard(version);
+          if (this.state.task && !this.ready) await this.attachTask(version);
+          else if (this.newDraft && !this.state.agent) await this.configureNew();
+        }
       }
       if (current() && (this.state.unsyncedHosts?.includes(id) || this.state.manualUnsyncedHosts?.includes(id))) {
         this.show({
@@ -892,6 +1131,10 @@ export class Workspace {
     const lostScope = this.home?.scope === host;
     this.directoryRead?.add(host);
     this.home?.drop(host, true);
+    this.home?.clearScheduleCache?.(owner, host);
+    this.clearModelBackoff(host);
+    this.clearTaskSnapshots(host);
+    invalidateComposerPlugins({ owner, host });
     if (this.state.device === host) {
       this.version++;
       this.cancelDraftTimer();
@@ -939,7 +1182,22 @@ export class Workspace {
         const host = this.state.device;
         this.directoryEpoch = (this.directoryEpoch || 0) + 1;
         this.version++;
-        this.directoryReady = false;
+        if (this.avatarNoticeTimer) { clearTimeout(this.avatarNoticeTimer); this.avatarNoticeTimer = null; }
+    this.avatarNoticeReady = false;
+    if (this.linkNoticeTimer) { clearTimeout(this.linkNoticeTimer); this.linkNoticeTimer = null; }
+    this.linkNoticeReady = false;
+    if (this.bgStopTimer) { clearTimeout(this.bgStopTimer); this.bgStopTimer = null; }
+    this.backgroundedAt = 0;
+    this.stoppedForBackground = false;
+    this.streamPreservedAcrossReconnect = false;
+    this.notifyLinkedWaiters(false);
+    this.clearModelBackoff();
+    this.prReadSupport?.forget();
+    this.prLinkGeneration?.clear();
+    this.recentProjectsCache?.clear();
+    this.clearTaskSnapshots();
+    invalidateComposerPlugins();
+    this.directoryReady = false;
         if (host && !this.home && this.state.linked) client.closeLink(host, 'user');
         this.cancelDraftTimer();
         this.resetTask();
@@ -1001,10 +1259,15 @@ export class Workspace {
     const response = await client.invoke(host, { channel, args }, timeout, { beforeDispatch: guard });
     guard();
     if (!response.ok) {
-      const inner = /^\[(NOT_FOUND|PERMISSION_DENIED|ACCESS_REVOKED|FORBIDDEN|PRECONDITION_FAILED|CHANNEL_NOT_ALLOWED|DEVICE_LINK_CHANNEL_NOT_ALLOWED|UNSUPPORTED_CAPABILITY|SESSION_RUNNING|REWIND_TARGET_NOT_LATEST|EDIT_NOT_LAST_MESSAGE|NO_PRIOR_ASSISTANT|MODEL_VISIBILITY_NOT_READY)\]/.exec(response.error.message || '');
+      const inner = /^\[(NOT_FOUND|PERMISSION_DENIED|ACCESS_REVOKED|FORBIDDEN|PRECONDITION_FAILED|CHANNEL_NOT_ALLOWED|DEVICE_LINK_CHANNEL_NOT_ALLOWED|UNSUPPORTED_CAPABILITY|MODEL_IMAGE_INPUT_UNSUPPORTED|PI_IMAGE_INPUT_UNSUPPORTED|SESSION_RUNNING|REWIND_TARGET_NOT_LATEST|EDIT_NOT_LAST_MESSAGE|NO_PRIOR_ASSISTANT|MODEL_VISIBILITY_NOT_READY|INVALID_PARAMS)\]/.exec(response.error.message || '');
       const code = response.error.code === 'IPC_ERROR' && inner ? inner[1] : response.error.code;
-      const error = new Error('电脑请求失败（' + code + '）');
+      const error = (code === 'MODEL_IMAGE_INPUT_UNSUPPORTED' || code === 'PI_IMAGE_INPUT_UNSUPPORTED')
+        ? feedbackError('image_input_unsupported')
+        : new Error('电脑请求失败（' + code + ' · ' + channel + '）');
       error.code = code;
+      error.channel = channel;
+      error.remoteMessage = sanitizeDiagText(response.error.message || '');
+      this.recordDiagnostic('error', 'rpc', `${channel} -> ${code}: ${error.remoteMessage}`);
       throw error;
     }
     return response.result;
@@ -1012,8 +1275,34 @@ export class Workspace {
   async recover() {
     const version = this.version;
     if (this.notification && !this.notification.chatActorId) return this.openNotification();
-    if (await this.devices(false) === false) return;
     const { device, task } = this.state;
+    // Fast task-first recovery: when the active chat's computer is already in our known roster,
+    // open its peer link and re-attach the task immediately in parallel with HTTP /devices and
+    // the 200-session home list sync, cutting reconnect latency from ~3s to ~350ms.
+    if (this.home && device && task && this.available(device) && !this.suppressedPeers?.has(device)) {
+      const client = this.client;
+      const directorySync = this.devices(false).then(ok => {
+        if (ok !== false && this.client === client) return this.home?.sync(true);
+      }).catch(e => {
+        if (this.client === client && !isTransientRecoveryError(e)) this.report(e);
+      });
+      try {
+        await this.connectDevice(device, version, true);
+        if (version === this.version && this.state.task === task) await this.attachTask(version);
+      } catch (error) {
+        if (version === this.version && isTransientRecoveryError(error) && this.state.relay === 'online') {
+          this.requestPeerRecovery(device);
+        } else {
+          throw error;
+        }
+      }
+      if (version === this.version && this.home && this.available(device)) {
+        this.home.load(device, true).catch(() => {});
+      }
+      void directorySync;
+      return;
+    }
+    if (await this.devices(false) === false) return;
     const syncing = this.home?.sync(true);
     if (version !== this.version) return syncing;
     if (this.taskHome && !device) {
@@ -1035,12 +1324,15 @@ export class Workspace {
   available(id) {
     return this.state.relay === 'online' && this.state.devices.some(d => d.id === id && !d.offline);
   }
-  async connectDevice(id, version) {
+  async connectDevice(id, version, fastLink = false) {
+    this.clearModelBackoff(id);
+    this.bumpPrLinkGeneration(id);
     if (this.home) {
-      await this.home.load(id);
+      if (fastLink) await this.home.ensureLink(id);
+      else await this.home.load(id);
       this.guard(version);
       const tasks = (this.state.homeIndex || []).filter(row => row.host === id);
-      this.show({ tasks, linked: true, error: '' });
+      this.show({ tasks, linked: true, reconnecting: false, error: '' });
       return;
     }
     try {
@@ -1054,7 +1346,7 @@ export class Workspace {
     this.guard(version);
     await this.listTasks(version, this.limit || 40);
     this.guard(version);
-    this.show({ linked: true, error: '' });
+    this.show({ linked: true, reconnecting: false, error: '' });
   }
   async listTasks(version, limit) {
     const rows = await this.invoke('local-db:sessions:list', [limit, 'all'], version);
@@ -1066,11 +1358,108 @@ export class Workspace {
   async more() {
     if (!this.home && this.state.moreTasks && this.state.linked) await this.listTasks(this.version, Math.min(1000, this.limit + 40));
   }
+  syncAvatarConnectionNotice() {
+    const connection = this.state.avatarConnection || 'connecting';
+    const issue = this.client?.getConnectionIssue?.()?.kind;
+    const notice = resolveHomeAvatarNoticeState(
+      connection,
+      this.state.networkUnavailable === true,
+      issue,
+      this.backgrounded === true,
+    );
+    if (!notice.active) {
+      if (this.avatarNoticeTimer) { clearTimeout(this.avatarNoticeTimer); this.avatarNoticeTimer = null; }
+      this.avatarNoticeReady = false;
+      this.state.displayedAvatarConnection = 'connected';
+      return;
+    }
+    if (notice.immediate) {
+      if (this.avatarNoticeTimer) { clearTimeout(this.avatarNoticeTimer); this.avatarNoticeTimer = null; }
+      this.avatarNoticeReady = true;
+      this.state.displayedAvatarConnection = connection;
+      return;
+    }
+    if (this.avatarNoticeReady) {
+      this.state.displayedAvatarConnection = connection;
+      return;
+    }
+    this.state.displayedAvatarConnection = 'connected';
+    if (!this.avatarNoticeTimer && this.session) {
+      this.avatarNoticeTimer = setTimeout(() => {
+        this.avatarNoticeTimer = null;
+        this.avatarNoticeReady = true;
+        this.show({ connectionSignal: true });
+      }, this.avatarNoticeDelayMs);
+      this.avatarNoticeTimer?.unref?.();
+    }
+  }
+  syncLinkNotice() {
+    if (!this.session || !this.state.device || this.state.linked || this.backgrounded === true) {
+      if (this.linkNoticeTimer) { clearTimeout(this.linkNoticeTimer); this.linkNoticeTimer = null; }
+      this.linkNoticeReady = false;
+      this.state.displayedLinkNotice = 'none';
+      return;
+    }
+    const issue = this.client?.getConnectionIssue?.()?.kind;
+    const blocking = isBlockingConnectionIssue(issue);
+    const hostConfirmedOffline = this.state.relay === 'online' && this.directoryReady &&
+      this.state.devices.some(d => d.id === this.state.device && d.offline);
+    const desired = blocking || hostConfirmedOffline || !this.state.reconnecting ? 'offline' : 'reconnecting';
+    const immediate = blocking || this.state.networkUnavailable === true;
+    if (immediate) {
+      if (this.linkNoticeTimer) { clearTimeout(this.linkNoticeTimer); this.linkNoticeTimer = null; }
+      this.linkNoticeReady = true;
+      this.state.displayedLinkNotice = desired;
+      return;
+    }
+    if (this.linkNoticeReady) {
+      this.state.displayedLinkNotice = desired;
+      return;
+    }
+    this.state.displayedLinkNotice = 'none';
+    if (!this.linkNoticeTimer) {
+      this.linkNoticeTimer = setTimeout(() => {
+        this.linkNoticeTimer = null;
+        this.linkNoticeReady = true;
+        this.show({ connectionSignal: true });
+      }, this.avatarNoticeDelayMs);
+      this.linkNoticeTimer?.unref?.();
+    }
+  }
+  notifyLinkedWaiters(ok) {
+    if (!this.linkedWaiters?.size) return;
+    for (const waiter of [...this.linkedWaiters]) {
+      if (!ok || (this.state.linked && this.ready && waiter.device === this.state.device && waiter.task === this.state.task)) {
+        this.linkedWaiters.delete(waiter);
+        clearTimeout(waiter.timer);
+        waiter.resolve(!!ok);
+      }
+    }
+  }
+  waitUntilLinked(timeoutMs = 8000) {
+    if (this.state.linked && this.ready) return Promise.resolve(true);
+    if (!this.state.reconnecting || !this.state.device) return Promise.resolve(false);
+    if (this.client && this.client.getStatus?.() !== 'online') {
+      this.client.connectNow?.('user-send', { overrideCongestionCooldown: true, keepInFlightAttempt: true });
+    }
+    const device = this.state.device, task = this.state.task;
+    return new Promise(resolve => {
+      const waiter = { device, task, resolve, timer: null };
+      waiter.timer = setTimeout(() => {
+        this.linkedWaiters.delete(waiter);
+        resolve(!!(this.state.linked && this.ready && this.state.device === device && this.state.task === task));
+      }, Math.max(500, timeoutMs));
+      waiter.timer?.unref?.();
+      this.linkedWaiters.add(waiter);
+    });
+  }
   async openDevice(id, { automatic = false } = {}) {
     if (!this.state.devices.some(d => d.id === id)) throw new Error('电脑不在当前账号的设备列表');
     if (!automatic) this.navigationEpoch++;
     const version = ++this.version;
     this.limit = 40;
+    this.clearModelBackoff(id);
+    this.bumpPrLinkGeneration(id);
     this.resetTask();
     this.show({ ...hostView, device: id, error: '' });
     if (this.taskHome) await this.cache.write(this.key('home-device', '', ''), id);
@@ -1083,6 +1472,8 @@ export class Workspace {
   async reconnect() {
     if (this.state.relay !== 'online') throw feedbackError('network_offline');
     this.suppressedPeers?.clear();
+    this.clearModelBackoff();
+    this.bumpPrLinkGeneration();
     await this.recover();
   }
   async beginCompanionCall() {
@@ -1129,6 +1520,7 @@ export class Workspace {
   resetTask() {
     this.endCompanionCall().catch(()=>{});
     this.queuedItems = []; this.queuePaused = false; this.queueEpoch = 0; this.slashCommands = []; this.paletteCache = undefined;
+    this.clearBoundaryMs = undefined; this.deliverySupported = false;
     this.cardMemory = undefined;
     this.taskRow = undefined;
     this.switchIntent = null;
@@ -1141,6 +1533,8 @@ export class Workspace {
     this.legacyPlan = undefined;
     this.preferenceList = undefined;
     this.accountProvider = undefined;
+    this.clearStreamFlush();
+    this.lastStreamFlushAt = 0;
     this.textStream = new TaskTextStream();
     this.timeline?.dispose();
     this.timeline = undefined;
@@ -1168,6 +1562,8 @@ export class Workspace {
     this.uploadTickets = new Map();
     clearTimeout(this.timer);
     this.timer = null;
+    clearTimeout(this.readAckTimer);
+    this.readAckTimer = null;
     this.historyFlight = null;
     this.pending = null;
     this.edits = new Map();
@@ -1197,6 +1593,70 @@ export class Workspace {
   async companionAvatar(row, visible, cachedOnly) { return await this.companions?.avatars.load(row, visible, cachedOnly) || ''; }
   createHomeCompanion(host, kind, name, members, portrait, requestId) { return this.companions.createOn(host, kind, name, members, portrait, requestId); }
   seenCompanionMessage(id, key, thread) { this.companions?.seenMessage(id, key, thread); }
+  companionRecentTasks(hostId, botId, currentSessionId) {
+    if (!botId && !currentSessionId) return [];
+    const seen = new Set();
+    const list = [];
+    const consider = (row) => {
+      if (!row?.id || row.id === currentSessionId || row.orcaRole === 'worker') return;
+      const dedupeKey = (row.host || hostId || '') + '\0' + row.id;
+      if (seen.has(dedupeKey)) return;
+      const ownedByBot = !!botId && row.botId === botId;
+      const createdByBuddySession = !!currentSessionId && row.createdBySessionId === currentSessionId;
+      if (!ownedByBot && !createdByBuddySession) return;
+      if (row.status && row.status !== 'active' && row.status !== 'archived') return;
+      seen.add(dedupeKey);
+      list.push(row);
+    };
+    for (const row of this.state.homeIndex || []) consider(row);
+    for (const row of this.state.tasks || []) consider({ ...row, host: row.host || this.state.device });
+    list.sort((a, b) => Date.parse(b.lastActivityAt || b.updated || '') - Date.parse(a.lastActivityAt || a.updated || ''));
+    return list.slice(0, 30);
+  }
+  companionHostCopies(hostId, botId) {
+    if (botId !== 'cindy-default') return [];
+    return (this.state.companions || []).filter(row => row && !row.group && row.id === 'cindy-default' && row.host && row.host !== hostId);
+  }
+  async openHostTask(hostId, taskId) {
+    if (!taskId) return;
+    const parsedLink = parseSessionLinkTarget(taskId);
+    const colonIdx = !parsedLink && typeof taskId === 'string' ? taskId.indexOf('::') : -1;
+    const colonHost = colonIdx > 0 ? taskId.slice(0, colonIdx) : '';
+    const resolvedTaskId = parsedLink?.sessionId || (colonIdx > 0 ? taskId.slice(colonIdx + 2) : taskId);
+    const listedHost = (this.state.homeIndex || []).find(r => r?.id === resolvedTaskId && r.host)?.host || '';
+    const linkedHost = parsedLink?.deviceId || (colonHost && colonHost !== 'local' ? colonHost : '');
+    const targetHost = (linkedHost && isSharedTaskPeer(linkedHost))
+      ? linkedHost
+      : (listedHost || linkedHost || hostId || this.state.device);
+    // If taskId is a companion's canonical conversation session, open that companion directly.
+    const matchingBuddy = (this.state.companions || []).find(row => row && !row.group && row.sessionId === resolvedTaskId && (!targetHost || row.host === targetHost));
+    if (matchingBuddy) {
+      await this.openCompanion(matchingBuddy.key);
+      return;
+    }
+    if (this.companions?.open) this.companions.close();
+    if (targetHost && (this.state.device !== targetHost || !this.state.linked)) {
+      await this.openDevice(targetHost);
+    }
+    if (this.state.tasks.some(r => r.id === resolvedTaskId)) {
+      await this.openTask(resolvedTaskId);
+    } else if (this.state.linked) {
+      await this.enterTask(resolvedTaskId);
+    } else {
+      throw new Error('请选择当前电脑上的任务');
+    }
+  }
+  async setShowReplyTargets(enabled) {
+    const next = enabled === true;
+    if (this.state.showReplyTargets === next) return;
+    this.show({ showReplyTargets: next });
+    if (!this.context) return;
+    try {
+      const prefs = homeDisplayPreferences(this.context);
+      prefs.putSync('companion-reply-target.v1', next);
+      await prefs.flush();
+    } catch (e) { this.report(e); }
+  }
   async openCompanion(key, fromRoom) {
     const roster = this.companions;
     const lookup = () => roster.rows().find(row => row.key === key);
@@ -1214,7 +1674,7 @@ export class Workspace {
       if (!current()) return;
       const v = this.version;
       if (this.state.device !== row.host || !lookup()) throw new Error('伙伴名单已变更');
-      id = await resolveCompanion((ch, args) => this.invoke(ch, args, v), row.id, this.locale);
+      id = row.sessionId && !fromRoom ? row.sessionId : await resolveCompanion((ch, args) => this.invoke(ch, args, v), row.id, this.locale);
       if (!current()) return;
       if (fromRoom) {
         const latest = lookup();
@@ -1225,7 +1685,33 @@ export class Workspace {
       if (!current()) return;
       throw error;
     }
-    await this.enterTask(id, row);
+    await this.enterTask(id, row, !row.sessionId || !!fromRoom, !!row.sessionId && !fromRoom);
+    if (this.companions !== roster || this.navigationEpoch !== navigation + 1 || this.state.device !== row.host || this.state.task !== id) return;
+    const readBoundary = Math.max(row.lastReplyAt || 0, row.updated || 0);
+    if (readBoundary > 0) this.companions?.markCompanionRead?.(row.host, row.id, readBoundary);
+    this.companions?.acknowledgeCompanionTaskDone?.(row.host, row.id, [row.revision || String(row.updated || '')]);
+  }
+  toggleCompanionPin(key) {
+    return this.companions.togglePin(key);
+  }
+  async readCompanionGlanceCollapsed() {
+    const owner = this.session?.id || '';
+    if (!owner || !this.cache) return { active: true, snoozed: true, archived: true, outputs: true };
+    const stored = await this.cache.read([owner, '', '', 'companion-glance-sections']).catch(() => undefined);
+    const base = { active: true, snoozed: true, archived: true, outputs: true };
+    if (stored && typeof stored === 'object') {
+      for (const k of ['active', 'snoozed', 'archived', 'outputs']) {
+        if (typeof stored[k] === 'boolean') base[k] = stored[k];
+      }
+    }
+    return base;
+  }
+  async setCompanionGlanceCollapsed(sectionId, collapsed) {
+    const owner = this.session?.id || '';
+    if (!owner || !this.cache || !['active', 'snoozed', 'archived', 'outputs'].includes(sectionId)) return;
+    const current = await this.readCompanionGlanceCollapsed();
+    current[sectionId] = !!collapsed;
+    await this.cache.write([owner, '', '', 'companion-glance-sections'], current).catch(() => {});
   }
   async retryGroupProfile() {
     const roster = this.companions;
@@ -1441,11 +1927,39 @@ export class Workspace {
   pickGroupAvatar() { const c=this.companions; return c.actions.pickGroupAvatar(c.open); }
   groupInvitees() { const c=this.companions; return c.actions.inviteCandidates(c.open); }
   manageGroup(action, member, value) { const c=this.companions; return c.actions.manage(c.open,action,member,value); }
+  groupMentions(before = '') { const c=this.companions; return c?.open ? c.actions.mentions(c.open, before) : Promise.resolve({ mentions: [], hasMore: false }); }
+  markGroupMentionsRead(ids) { const c=this.companions; return c?.open ? c.actions.markMentionsRead(c.open, ids) : Promise.resolve(); }
   roomTopics() {
     const room=this.companions?.open;
-    return room?.group && !room.host && !room.thread ? [...room.messages.values()].filter(m=>m.interactive && m.replyCount > 0)
-      .sort((a,b)=>(b.seq || 0)-(a.seq || 0) || String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).map(m=>({id:m.id,title:m.title || m.author, count:m.replyCount})) : [];
+    if (!room?.group || room.host || room.thread) return [];
+    const dir = this.companions?.groups?.rows?.get(room.id);
+    const selfId = this.companions?.groups?.self;
+    const isTopicMode = dir?.profile?.chatMode === 'topic';
+    return [...room.messages.values()].filter(m=>m.interactive && (isTopicMode || m.replyCount > 0))
+      .sort((a,b)=>(b.seq || 0)-(a.seq || 0) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+      .map(m => {
+        const unreadSeqs = dir?.unreadByThread?.get(m.id) || [];
+        const rootMentioned = !!selfId && !!(m.mentions?.botIds?.includes(selfId) || m.mentions?.all || (dir?.mentionedSeqs?.has(m.seq) && (dir?.unreadByThread?.get('main') || []).includes(m.seq)));
+        const mentioned = rootMentioned || (!!selfId && unreadSeqs.some(seq => dir?.mentionedSeqs?.has(seq)));
+        const mine = (selfId && m.authorId === selfId) || mentioned || unreadSeqs.length > 0;
+        return {
+          id: m.id,
+          title: m.title || m.author || '',
+          author: m.author || '',
+          count: m.replyCount || 0,
+          unread: unreadSeqs.length,
+          mentioned,
+          mine,
+          createdAt: m.createdAt || '',
+          ...(m.locked ? { locked: true } : {}),
+          ...(m.topicRunning ? { running: true } : {}),
+          ...(m.latestReply ? { latestReply: m.latestReply } : {}),
+          ...(m.latestReplyAuthor ? { latestReplyAuthor: m.latestReplyAuthor } : {}),
+        };
+      });
   }
+  lockRoomTopic(messageId, locked) { const c = this.companions; return c?.open ? c.actions.lockTopic(c.open, messageId, locked) : Promise.resolve(); }
+  roomSlowmodeRemainingMs() { const c = this.companions; return c?.open ? c.actions.slowmodeRemainingMs(c.open) : 0; }
   openRoomThread(id) { this.navigationEpoch++; return this.companions.thread(id); }
   closeRoomThread() { this.navigationEpoch++; return this.companions?.leaveThread(); }
   sendRoom(text, mentions, files, quote) { const c = this.companions; return c.actions.send(c.open, text, mentions, files, quote); }
@@ -1457,27 +1971,218 @@ export class Workspace {
   moveRoom(target, retry) { const c = this.companions; return c.actions.takeOver(c.open, target, retry); }
   closeCloudCompanion() { this.navigationEpoch++; this.companions?.close(); }
   cloudHistory(older) { return this.companions?.readRoom(older); }
-  async enterTask(id, companion) {
-    this.navigationEpoch++;
+  taskSnapshotKey(host = this.state.device, task = this.state.task) {
+    return this.session?.id && host && task ? JSON.stringify([this.session.id, host, task]) : '';
+  }
+  readTaskSnapshot(host, task) {
+    const key = this.taskSnapshotKey(host, task);
+    if (!key) return null;
+    const hit = this.taskSnapshotCache.get(key);
+    if (!hit) return null;
+    this.taskSnapshotCache.delete(key);
+    this.taskSnapshotCache.set(key, hit);
+    return hit;
+  }
+  writeTaskSnapshot(host, task, snapshot) {
+    const key = this.taskSnapshotKey(host, task);
+    if (!key) return;
+    this.taskSnapshotCache.delete(key);
+    this.taskSnapshotCache.set(key, snapshot);
+    while (this.taskSnapshotCache.size > 24) {
+      this.taskSnapshotCache.delete(this.taskSnapshotCache.keys().next().value);
+    }
+  }
+  deleteTaskSnapshot(host = this.state.device, task = this.state.task) {
+    const key = this.taskSnapshotKey(host, task);
+    if (key) this.taskSnapshotCache.delete(key);
+  }
+  clearTaskSnapshots(host) {
+    if (!host) { this.taskSnapshotCache.clear(); return; }
+    const owner = this.session?.id;
+    for (const key of [...this.taskSnapshotCache.keys()]) {
+      try {
+        const [kOwner, kHost] = JSON.parse(key);
+        if ((!owner || kOwner === owner) && kHost === host) this.taskSnapshotCache.delete(key);
+      } catch {
+        this.taskSnapshotCache.delete(key);
+      }
+    }
+  }
+  currentTaskMeta() {
+    return {
+      taskTools: !!this.state.taskTools,
+      taskDirectory: this.state.taskDirectory,
+      taskWorkdir: this.state.taskWorkdir || '',
+      taskRemoteHostId: this.state.taskRemoteHostId || '',
+      dialogue: !!this.state.dialogue,
+      canEditHistory: !!this.state.canEditHistory,
+      sideAvailable: !!this.state.sideAvailable,
+      botSession: !!this.botSession,
+      agent: this.state.agent || '',
+      model: this.state.model || '',
+      provider: this.state.provider || '',
+      effort: this.state.effort || '',
+      fastMode: !!this.state.fastMode,
+      permission: this.state.permission || '',
+    };
+  }
+  preseedTaskMeta(id, companion, cachedMeta) {
+    const host = this.state.device;
+    const listed = (this.state.homeIndex || []).find(r => r.id === id && (!r.host || r.host === host)) ||
+      (this.state.tasks || []).find(r => r.id === id);
+    const sharedPeer = isSharedTaskPeer(host);
+    const fallbackTools = !companion && !sharedPeer;
+    const raw = cachedMeta && typeof cachedMeta === 'object' ? cachedMeta : null;
+    const tools = typeof raw?.taskTools === 'boolean' ? (companion ? false : raw.taskTools) : fallbackTools;
+    const workdir = typeof raw?.taskWorkdir === 'string' && raw.taskWorkdir
+      ? raw.taskWorkdir
+      : (typeof raw?.taskDirectory === 'string' && raw.taskDirectory ? raw.taskDirectory : (!companion && listed?.project ? listed.project : ''));
+    const directory = tools ? (typeof raw?.taskDirectory === 'string' ? raw.taskDirectory : (workdir || undefined)) : undefined;
+    return {
+      taskTools: tools,
+      taskDirectory: directory,
+      taskWorkdir: workdir,
+      taskRemoteHostId: typeof raw?.taskRemoteHostId === 'string' ? raw.taskRemoteHostId : (listed?.remoteHostId || ''),
+      dialogue: typeof raw?.dialogue === 'boolean' ? raw.dialogue : false,
+      canEditHistory: typeof raw?.canEditHistory === 'boolean' ? raw.canEditHistory : false,
+      sideAvailable: typeof raw?.sideAvailable === 'boolean' ? raw.sideAvailable : false,
+      agent: typeof raw?.agent === 'string' ? raw.agent : (listed?.agentKind || ''),
+      model: typeof raw?.model === 'string' ? raw.model : '',
+      provider: typeof raw?.provider === 'string' ? raw.provider : '',
+      effort: typeof raw?.effort === 'string' ? raw.effort : '',
+      fastMode: raw?.fastMode ?? false,
+      permission: typeof raw?.permission === 'string' ? raw.permission : '',
+      botSession: !!companion || raw?.botSession === true,
+    };
+  }
+  readLocalTaskData(id) {
+    if (!this.cache || !this.session?.id) return Promise.resolve([null, null, null, null]);
+    const host = this.state.device;
+    return Promise.all(['draft', 'outbox', 'history', 'attachments'].map(name => this.cache.read(this.key(name, host, id))));
+  }
+  async enterTask(id, companion, bindingVerified = !!companion, allowCompanionRedirect = false) {
+    const navigation = ++this.navigationEpoch;
     if (this.companions?.open) this.companions.close();
     const version = ++this.version;
     this.resetTask();
     this.homeCoveredAt = Date.now();
     this.companion = companion;
-    this.show({ ...taskView, task: id, taskCompanion: companion, error: '' });
-    const cached = await this.loadLocalTask(version);
+    this.botSession = !!companion;
+    const host = this.state.device;
+    const memSnap = this.readTaskSnapshot(host, id);
+    const localPromise = this.readLocalTaskData(id);
+    const SENTINEL = Symbol('local-budget');
+    let budgetTimer = null;
+    const raced = this.localEntryBudgetMs > 0
+      ? await Promise.race([
+          localPromise,
+          new Promise(resolve => {
+            budgetTimer = setTimeout(() => resolve(SENTINEL), this.localEntryBudgetMs);
+            budgetTimer?.unref?.();
+          }),
+        ])
+      : await localPromise;
+    if (budgetTimer) { clearTimeout(budgetTimer); budgetTimer = null; }
+    if (allowCompanionRedirect && navigation !== this.navigationEpoch) return;
     this.guard(version);
-    if (this.state.linked) return this.attachTask(version, true, !!companion);
-    this.show({ messages: cached?.messages || [], hasOlder: !!cached?.hasOlder });
+
+    let cached = null;
+    if (raced !== SENTINEL) {
+      const [draft, pending, diskCached, attachments] = raced;
+      cached = diskCached || memSnap;
+      const messages = cached?.messages?.length ? cached.messages : (memSnap?.messages || []);
+      const hasOlder = !!(cached?.messages?.length ? cached.hasOlder : memSnap?.hasOlder);
+      const preseed = this.preseedTaskMeta(id, companion, cached?.meta || memSnap?.meta);
+      const { botSession, ...metaPatch } = preseed;
+      this.botSession = botSession;
+      this.pending = pending;
+      this.hydrated = true;
+      this.cachedCount = messages.length;
+      if (messages.length && !memSnap) {
+        this.writeTaskSnapshot(host, id, { messages, hasOlder, meta: cached?.meta || preseed });
+      }
+      const linked = this.state.linked;
+      this.show({
+        ...taskView,
+        ...metaPatch,
+        task: id,
+        taskCompanion: companion,
+        attachments: attachments || [],
+        draft: this.dirtyDraft ? this.state.draft : (draft || ''),
+        pendingLabel: pending?.text || pending?.attachments?.[0]?.name || '',
+        delivery: pending ? feedbackText('send_checking') : '',
+        messages,
+        hasOlder,
+        loadingHistory: !messages.length && linked,
+        taskHydrated: !linked,
+        error: '',
+      });
+    } else {
+      const preseed = this.preseedTaskMeta(id, companion, memSnap?.meta);
+      const { botSession, ...metaPatch } = preseed;
+      this.botSession = botSession;
+      const memMessages = memSnap?.messages || [];
+      this.cachedCount = memMessages.length;
+      this.show({
+        ...taskView,
+        ...metaPatch,
+        task: id,
+        taskCompanion: companion,
+        messages: memMessages,
+        hasOlder: !!memSnap?.hasOlder,
+        loadingHistory: !memMessages.length && this.state.linked,
+        taskHydrated: false,
+        error: '',
+      });
+      const [draft, pending, diskCached, attachments] = await localPromise;
+      if (allowCompanionRedirect && navigation !== this.navigationEpoch) return;
+      this.guard(version);
+      cached = diskCached || memSnap;
+      const messages = cached?.messages?.length ? cached.messages : memMessages;
+      const hasOlder = !!(cached?.messages?.length ? cached.hasOlder : memSnap?.hasOlder);
+      const mergedPreseed = cached?.meta ? this.preseedTaskMeta(id, companion, cached.meta) : preseed;
+      const { botSession: mergedBot, ...mergedMetaPatch } = mergedPreseed;
+      this.botSession = mergedBot;
+      this.pending = pending;
+      this.hydrated = true;
+      this.cachedCount = messages.length;
+      if (messages.length) {
+        this.writeTaskSnapshot(host, id, { messages, hasOlder, meta: cached?.meta || mergedPreseed });
+      }
+      this.show({
+        ...(cached?.meta ? mergedMetaPatch : {}),
+        attachments: attachments || [],
+        draft: this.dirtyDraft ? this.state.draft : (draft || ''),
+        pendingLabel: pending?.text || pending?.attachments?.[0]?.name || '',
+        delivery: pending ? feedbackText('send_checking') : '',
+        ...(messages.length ? { messages, hasOlder, loadingHistory: false } : {}),
+        ...(!this.state.linked ? { loadingHistory: false, taskHydrated: true } : {}),
+      });
+    }
+    if (this.state.linked) return this.attachTask(version, true, bindingVerified, allowCompanionRedirect);
+    if (this.state.loadingHistory || !this.state.taskHydrated) {
+      this.show({ messages: cached?.messages || memSnap?.messages || [], hasOlder: !!(cached?.hasOlder ?? memSnap?.hasOlder), loadingHistory: false, taskHydrated: true });
+    }
     this.ready = true;
   }
   async loadLocalTask(version) {
-    const [draft, pending, cached, attachments] = await Promise.all(['draft','outbox','history','attachments'].map(name => this.cache.read(this.key(name))));
+    const [draft, pending, cached, attachments] = await this.readLocalTaskData(this.state.task);
     this.guard(version);
     this.pending = pending;
     this.hydrated = true;
     this.cachedCount = cached?.messages?.length || 0;
-    this.show({ attachments: attachments || [], draft: this.dirtyDraft ? this.state.draft : (draft || ''), pendingLabel: pending?.text || pending?.attachments?.[0]?.name || '', delivery: pending ? feedbackText('send_checking') : '' });
+    const patch = {
+      attachments: attachments || [],
+      draft: this.dirtyDraft ? this.state.draft : (draft || ''),
+      pendingLabel: pending?.text || pending?.attachments?.[0]?.name || '',
+      delivery: pending ? feedbackText('send_checking') : '',
+    };
+    if (cached?.messages?.length && !this.state.messages.length) {
+      patch.messages = cached.messages;
+      patch.hasOlder = !!cached.hasOlder;
+      patch.loadingHistory = false;
+    }
+    this.show(patch);
     return cached;
   }
   async validateCompanion(version) {
@@ -1486,12 +2191,24 @@ export class Workspace {
     const id = await resolveCompanion((ch, args) => this.invoke(ch, args, version), buddy.id, this.locale);
     if (this.state.device !== buddy.host || id !== this.state.task) throw Object.assign(new Error('伙伴会话已变更，请从首页重新打开'), { code: 'COMPANION_CHANGED' });
   }
-  async attachTask(version, subscribe = true, bindingVerified = false) {
+  async attachTask(version, subscribe = true, bindingVerified = false, allowCompanionRedirect = false) {
     const id = this.state.task;
+    const navigation = this.navigationEpoch;
+    const superseded = () => allowCompanionRedirect && navigation !== this.navigationEpoch;
     if (!this.hydrated) await this.loadLocalTask(version);
     try {
-      if (!bindingVerified) await this.validateCompanion(version);
+      if (!bindingVerified && this.companion) {
+        const buddy = this.companion;
+        const resolvedId = await resolveCompanion((ch, args) => this.invoke(ch, args, version), buddy.id, this.locale);
+        if (superseded()) return;
+        if (this.state.device !== buddy.host) throw Object.assign(new Error('伙伴会话已变更，请从首页重新打开'), { code: 'COMPANION_CHANGED' });
+        if (resolvedId !== id) {
+          if (allowCompanionRedirect) return this.enterTask(resolvedId, buddy, true, false);
+          throw Object.assign(new Error('伙伴会话已变更，请从首页重新打开'), { code: 'COMPANION_CHANGED' });
+        }
+      }
       const row = await this.invoke('local-db:sessions:get', [id], version);
+      if (superseded()) return;
       if (this.companion && (row?.source !== 'bot' || row.status !== 'active')) throw Object.assign(new Error('伙伴会话已不可用'), { code: 'COMPANION_CHANGED' });
       if (!row || row.id !== id || row.status === 'deleted' || row.hiddenAt) throw Object.assign(new Error('任务已不可访问'), { code: 'NOT_FOUND' });
       this.taskRow = row;
@@ -1507,14 +2224,17 @@ export class Workspace {
       const directory = tools ? row.workingDir : undefined;
       const initialIntent = pendingIntentOrNull(row.agentSwitchIntent);
       this.switchIntent = initialIntent;
-      this.show({ taskItem: homeTask(row), sideAvailable:!!this.taskActions().sideAllowed(), canMove:tools && !row.remoteHostId && row.status === 'active' && !['bot','review'].includes(row.source), planEnabled: !!row.planModeEnabled || row.permissionMode === 'plan', sideParent: row.source === 'side-chat' ? row.parentSessionId : undefined, extraDirs: Array.isArray(row.extraDirs) ? row.extraDirs : [], taskDirectory: directory, taskTools: tools, dialogue: row.workspaceKind === 'dialogue', canEditHistory: !!row.workingDir && !row.agentDeviceId && !initialIntent, ...preferenceState(row, initialIntent), permission: row.permissionMode || '' });
-      this.show({collabActive:row.orcaRole === 'lead'});
-      if (tools && !this.botSession) this.taskActions().goal('read','').catch(() => {});
+      if ((tools || this.botSession) && !isSharedTaskPeer(this.state.device)) this.taskActions().goal('read','').catch(() => {});
       this.turnStart = row.activeTurnStartedAt > (row.lastTurnEndedAt || 0) ? row.activeTurnStartedAt : undefined;
       if (!row.remoteHostId && tools && !this.botSession && !this.suggestion) {
         this.suggestion = new TaskPrompt(this, JSON.stringify([this.session?.id, this.state.device, id]), this.promptMemory);
+        if (this.promptMemory.size > 32) this.promptMemory.delete(this.promptMemory.keys().next().value);
       }
-      this.show({ completionRevision: row.lastTurnEndedAt || 0 });
+      this.show({ taskItem: homeTask(row), sideAvailable:!!this.taskActions().sideAllowed(), canMove:tools && !row.remoteHostId && row.status === 'active' && !['bot','review'].includes(row.source), planEnabled: !!row.planModeEnabled || row.permissionMode === 'plan', sideParent: row.source === 'side-chat' ? row.parentSessionId : undefined, extraDirs: Array.isArray(row.extraDirs) ? row.extraDirs : [], taskDirectory: directory, taskWorkdir: row.workingDir || '', taskRemoteHostId: row.remoteHostId || '', taskTools: tools, dialogue: row.workspaceKind === 'dialogue', canEditHistory: !!row.workingDir && !row.agentDeviceId && !initialIntent, ...preferenceState(row, initialIntent), permission: row.permissionMode || '', collabActive: row.orcaRole === 'lead', completionRevision: row.lastTurnEndedAt || 0 });
+      const existingSnap = this.readTaskSnapshot(this.state.device, id);
+      if (existingSnap) {
+        this.writeTaskSnapshot(this.state.device, id, { ...existingSnap, meta: this.currentTaskMeta() });
+      }
       const project = homeTask(row).project;
       if (tools && project && row.workspaceKind !== 'dialogue') {
         const projectName = projectDirectoryName(project);
@@ -1523,9 +2243,10 @@ export class Workspace {
         projectMark((ch, args) => this.invoke(ch, args, version), projectKey, this.session?.id, projectName)
           .then(mark => { if (this.version === version && this.state.task === id) this.show({ taskMark: mark }); }).catch(() => {});
       }
-      if (subscribe) await this.invoke('device-link:subscribe', [{ topics: ['session:' + id], controllerName: 'Cindy HarmonyOS', capabilities: CONTROLLER_CAPABILITIES }], version);
+      if (subscribe) await this.invoke('device-link:subscribe', [{ topics: ['session:' + id], controllerName: 'Cindy HarmonyOS', capabilities: controllerCapabilitiesFor(this.state.device) }], version);
       const tick = this.runtimeTick;
       const intentTick = this.intentTick || 0;
+      let activeNeedsRead = false;
       await Promise.all([
         this.history(version, false, true), this.refreshCards(version),
         this.readSessionAgentSwitchIntent(id, version).catch(() => undefined).then(intent => {
@@ -1543,21 +2264,43 @@ export class Workspace {
         this.invoke('maker:list-active', [{ summary: true, snapshotVersion: 2 }], version).then(active => {
           if (version === this.version && tick === this.runtimeTick) {
             const rows = Array.isArray(active) ? active : active?.sessions || [];
-            this.show({ running: rows.some(r => r.sessionId === id && r.isTurnRunning !== false) });
+            const nextRunning = rows.some(r => r.sessionId === id && r.isTurnRunning !== false);
+            if (nextRunning !== this.state.running) this.show({ running: nextRunning });
+            activeNeedsRead = rows.some(r => r.sessionId === id && r.isTurnRunning === false && r.activityAttention === true);
           }
         }),
       ]);
       await this.reconcile(version);
       this.guard(version);
+      let clearedPreservedStream = false;
+      if (this.streamPreservedAcrossReconnect) {
+        this.streamPreservedAcrossReconnect = false;
+        if (!this.state.running && this.textStream.pending.size) {
+          this.textStream = new TaskTextStream();
+          clearedPreservedStream = true;
+        }
+      }
       this.ready = true;
-      this.show({ error: '' });
+      if (this.state.loadingHistory || this.state.reconnecting || this.state.error || !this.state.taskHydrated || clearedPreservedStream) {
+        this.show({ loadingHistory: false, reconnecting: false, taskHydrated: true, error: '' });
+      }
+      this.notifyLinkedWaiters(true);
+      if (this.promptVisible !== false && (activeNeedsRead || this.home?.hasSessionUnread(this.state.device, id))) {
+        this.home?.markSessionRead(this.state.device, id, {
+          invoke: (ch, args) => this.invoke(ch, args, version),
+          force: activeNeedsRead,
+        }).catch(() => {});
+      }
     } catch (error) {
+      if (superseded()) return;
       if (version === this.version && this.companion && ['COMPANION_CHANGED','NOT_FOUND','FORBIDDEN','PERMISSION_DENIED'].includes(error.code)) {
+        this.deleteTaskSnapshot(this.state.device, id);
         await this.back();
         throw error;
       }
       if (version === this.version && ['NOT_FOUND','FORBIDDEN','PERMISSION_DENIED'].includes(error.code)) {
         const keys = ['draft','outbox','history','attachments'].map(name => this.key(name));
+        this.deleteTaskSnapshot(this.state.device, id);
         this.cancelDraftTimer();
         this.version++;
         this.resetTask();
@@ -1569,7 +2312,62 @@ export class Workspace {
       throw error;
     }
   }
+  clearStreamFlush() {
+    if (this.streamFlushTimer) { clearTimeout(this.streamFlushTimer); this.streamFlushTimer = null; }
+    this.streamPendingActive = false;
+  }
+  flushStreamText() {
+    if (this.streamFlushTimer) { clearTimeout(this.streamFlushTimer); this.streamFlushTimer = null; }
+    const active = this.streamPendingActive;
+    this.streamPendingActive = false;
+    this.lastStreamFlushAt = Date.now();
+    this.show(active ? { running: true } : {});
+  }
+  scheduleStreamTextShow(active, immediate = false) {
+    this.runtimeTick++;
+    if (active) this.streamPendingActive = true;
+    const elapsed = Date.now() - this.lastStreamFlushAt;
+    if (immediate || this.streamCoalesceMs <= 0 || (!this.streamFlushTimer && elapsed >= this.streamCoalesceMs)) {
+      this.flushStreamText();
+      return;
+    }
+    if (!this.streamFlushTimer) {
+      const delay = Math.max(1, this.streamCoalesceMs - elapsed);
+      this.streamFlushTimer = setTimeout(() => {
+        this.streamFlushTimer = null;
+        this.flushStreamText();
+      }, delay);
+    }
+  }
   push(channel, payload) {
+    if (channel === MAKER_EVENT_BATCH_CHANNEL) {
+      const events = Array.isArray(payload?.events) ? payload.events : [];
+      let textChanged = false, textActive = false, textFinal = false;
+      const flushText = (force = false) => {
+        if (!textChanged) return;
+        const active = textActive, immediate = force || textFinal;
+        textChanged = false; textActive = false; textFinal = false;
+        this.scheduleStreamTextShow(active, immediate);
+      };
+      for (const item of events) {
+        if (!item) continue;
+        const unpacked = item.sessionId ? item : { ...item, sessionId: payload?.sessionId };
+        const ev = unpacked.event;
+        if (ev && ev.turnScope !== 'background' && ev.type === 'text' && typeof ev.data?.text === 'string') {
+          const active = this.textStream.update(unpacked);
+          if (active !== undefined) {
+            textChanged = true;
+            if (active) textActive = true;
+            if (ev.data.isFinal) textFinal = true;
+          }
+          continue;
+        }
+        flushText(true);
+        this.push('maker:event', unpacked);
+      }
+      flushText(false);
+      return;
+    }
     if (channel === 'maker:goal:status-changed') {
       this.goalEpoch = (this.goalEpoch || 0) + 1;
       this.show({goalTitle:payload.goal?.objective || '',goalStatus:payload.goal?.status || ''});
@@ -1649,26 +2447,31 @@ export class Workspace {
     if (event.type === 'text' && typeof data.text === 'string') {
       const active = this.textStream.update(payload);
       if (active === undefined) return;
-      this.runtimeTick++;
-      this.show(active ? { running: true } : {});
+      this.scheduleStreamTextShow(active, !!data.isFinal);
     } else if (event.type === 'tool_use' || event.type === 'tool_result') {
+      this.clearStreamFlush();
       this.textStream.boundary();
       this.runtimeTick++;
       const plan = event.type === 'tool_use' && !this.state.taskCompanion && this.planStream.update(payload, this.state.task);
       this.show({ running: true, ...(plan ? { messages: this.state.messages } : {}),
         activity: (event.type === 'tool_use' ? '正在使用 ' : '已完成 ') + (data.toolName || data.name || '工具') });
     } else if (event.type === 'status' && typeof data.isRunning === 'boolean') {
+      this.clearStreamFlush();
       this.runtimeTick++;
       if (data.isRunning) {
         this.runningMetrics().update(data);
         this.show({ running: true, terminalError: false, activity: data.status || this.state.activity });
       } else if (!isTurnContinuationBoundaryEvent(event)) this.show({ running: false, activity: '' });
     } else if (['done','error'].includes(event.type) && !isTurnContinuationBoundaryEvent(event)) {
+      this.clearStreamFlush();
       this.runtimeTick++;
       const plan = this.planStream.finish(event, this.state.messages);
       this.show({ running: false, ...(plan ? { messages: this.state.messages } : {}),
         terminalError: event.type === 'error', activity: '', error: event.type === 'error' ? (data.message || '执行失败') : '' });
       this.scheduleHistory();
+      if (this.isViewingTask(this.state.device, this.state.task) && this.home?.hasSessionUnread(this.state.device, this.state.task)) {
+        this.scheduleReadAck(this.state.device, this.state.task);
+      }
     }
   }
   setCards(rows) {
@@ -1689,7 +2492,9 @@ export class Workspace {
       this.edits.delete(id);
       this.choiceRevision.delete(id);
     }
-    this.show({ cards: presentCards(this.requests, this.edits, this.choiceRevision) });
+    const nextCards = presentCards(this.requests, this.edits, this.choiceRevision);
+    if (!nextCards.length && !this.state.cards.length && !this.state.messages.some(m => m.questionHistory)) return;
+    this.show({ cards: nextCards });
   }
   async refreshCards(version) {
     const tick = this.cardTick;
@@ -1705,7 +2510,9 @@ export class Workspace {
     if (!this.edits.has(id)) this.edits.set(id, new Map());
     if (select) this.choiceRevision.set(id, (this.choiceRevision.get(id) || 0) + 1);
     questionAnswer(request, this.edits.get(id), key, value, select);
-    this.show({ cards: presentCards(this.requests, this.edits, this.choiceRevision) });
+    const nextCards = presentCards(this.requests, this.edits, this.choiceRevision);
+    if (!nextCards.length && !this.state.cards.length && !this.state.messages.some(m => m.questionHistory)) return;
+    this.show({ cards: nextCards });
   }
   async decide(id, choice, confirmedKey = '') {
     if (!this.ready || !this.state.linked) throw new Error('请先连接任务');
@@ -1783,8 +2590,11 @@ export class Workspace {
       if (available) {
         const rows = this.state.messages;
         const cached = rows.slice(-240).map(cachedWorkRow);
+        const hasOlder = this.state.hasOlder || rows.length > cached.length;
+        const meta = this.currentTaskMeta();
         this.cachedCount = cached.length;
-        await this.cache.write(this.key('history'), { messages: cached, hasOlder: this.state.hasOlder || rows.length > cached.length });
+        this.writeTaskSnapshot(this.state.device, task, { messages: cached, hasOlder, meta });
+        await this.cache.write(this.key('history'), { messages: cached, hasOlder, meta });
         return;
       }
       timeline.dispose();
@@ -1813,16 +2623,84 @@ export class Workspace {
       messages = combined;
     }
     if (older ? this.state.messages[0]?.id !== before : sequence !== this.readSequence) return;
-    this.show({ messages, hasOlder });
+    const clearSending = !older && this.state.sendingMessage && this.pending?.id !== this.state.sendingMessage.id;
+    this.show({ messages, hasOlder, loadingHistory: false, ...(clearSending ? { sendingMessage: undefined } : {}) });
+    if (!older && this.state.taskCompanion && !this.backgrounded) {
+      let latestAt = this.state.taskCompanion.lastReplyAt || 0;
+      for (const row of messages) {
+        if (row.role === 'assistant' || row.role === 'user') {
+          const ts = Date.parse(row.createdAt || '');
+          if (Number.isFinite(ts) && ts > latestAt) latestAt = ts;
+        }
+      }
+      if (latestAt > 0) this.companions?.markCompanionRead(this.state.device, this.state.taskCompanion.id, latestAt);
+    }
     const cached = messages.slice(-240).map(cachedWorkRow);
+    const cachedHasOlder = hasOlder || messages.length > cached.length;
+    const meta = this.currentTaskMeta();
     this.cachedCount = cached.length;
-    await this.cache.write(this.key('history'), {messages: cached, hasOlder: hasOlder || messages.length > cached.length});
+    this.writeTaskSnapshot(this.state.device, task, { messages: cached, hasOlder: cachedHasOlder, meta });
+    await this.cache.write(this.key('history'), { messages: cached, hasOlder: cachedHasOlder, meta });
   }
   older() { return this.history(this.version, true); }
+  isViewingTask(host, id) {
+    return !!(this.ready && host && id && this.state.device === host && this.state.task === id && this.state.linked && this.promptVisible !== false);
+  }
+  scheduleReadAck(host, id, force = false) {
+    if (!this.isViewingTask(host, id)) return;
+    if (!force && this.home?.isManualUnreadHeld?.(host, id)) return;
+    const version = this.version;
+    clearTimeout(this.readAckTimer);
+    this.readAckTimer = setTimeout(() => {
+      this.readAckTimer = null;
+      if (version !== this.version || !this.isViewingTask(host, id)) return;
+      if (!force && this.home?.isManualUnreadHeld?.(host, id)) return;
+      this.home?.markSessionRead(host, id, {
+        invoke: (ch, args) => this.invoke(ch, args, version),
+        force,
+      }).catch(() => {});
+    }, 250);
+  }
+  canMarkTaskUnread(item) {
+    if (!item?.host || !item?.id) return false;
+    const offline = !this.available(item.host);
+    const hasUnread = !!this.home?.hasSessionUnread?.(item.host, item.id);
+    return canMarkTaskUnread(item, offline, hasUnread);
+  }
+  async markTaskUnread(host, id) {
+    if (!this.session || !host || !id) return false;
+    const peer = this.home?.peers?.get(host);
+    if (peer?.call && this.available(host)) {
+      return this.home.markSessionUnread(host, id);
+    }
+    if (this.state.device === host && this.state.linked && this.available(host)) {
+      const v = this.version;
+      return this.home.markSessionUnread(host, id, { invoke: (ch, args) => this.invoke(ch, args, v) });
+    }
+    return this.home.markSessionUnread(host, id);
+  }
+  async markTaskRead(host, id) {
+    if (!this.session || !host || !id) return;
+    const peer = this.home?.peers?.get(host);
+    if (peer?.call && this.available(host)) {
+      await this.home.markSessionRead(host, id, { force: true });
+      return;
+    }
+    if (this.state.device === host && this.state.linked && this.available(host)) {
+      const v = this.version;
+      await this.home?.markSessionRead(host, id, { invoke: (ch, args) => this.invoke(ch, args, v), force: true });
+      return;
+    }
+    // PR #16217: offline/transiently disconnected — apply optimistic read and enqueue reconnect replay.
+    await this.home?.markSessionRead(host, id, { force: true });
+  }
   setForeground(visible) {
     if (this.promptVisible === visible) return;
     this.promptVisible = visible;
-    this.show({});
+    if (this.suggestion) this.show({});
+    if (visible && this.state.task && this.isViewingTask(this.state.device, this.state.task) && this.home?.hasSessionUnread(this.state.device, this.state.task) && !this.home?.isManualUnreadHeld?.(this.state.device, this.state.task)) {
+      this.scheduleReadAck(this.state.device, this.state.task);
+    }
   }
   async changePrompts(enabled) {
     const prefs = homeDisplayPreferences(this.context);
@@ -1917,10 +2795,11 @@ export class Workspace {
     const request = {};
     this.newDefaultsRequest = request;
     const current = () => this.newDraft === draft && this.newDefaultsRequest === request && this.version === version;
-    const defaults = await this.invoke('maker:get-new-maker-defaults', [engine || 'codex'], version);
+    const requested = selectableBuiltInAgent(engine);
+    const defaults = await this.invoke('maker:get-new-maker-defaults', [requested || 'codex'], version);
     if (!current()) return;
-    const agent = engine || defaults.selectedAgentKind || 'codex';
-    const selected = !engine && agent !== 'codex'
+    const agent = requested || selectableBuiltInAgent(defaults.selectedAgentKind) || 'codex';
+    const selected = !requested && agent !== 'codex'
       ? await this.invoke('maker:get-new-maker-defaults', [agent], version) : defaults;
     if (!current()) return;
     let directory, legacyPicker = false;
@@ -1980,7 +2859,7 @@ export class Workspace {
         (action === 'archive' && current.status === 'archived') ||
         (action === 'restore' && current.status !== 'archived')) {
       await this.applyHomeMetadata(host, current);
-      return;
+      return false;
     }
     if (action === 'rename' && !title?.trim()) throw new Error('请填写标题');
     if (action === 'archive') {
@@ -1992,7 +2871,7 @@ export class Workspace {
         ]);
         this.guard(v);
         const names = normalizeScheduleList(schedules).filter(s => s.status === 'active' && s.targetSessionId === id).map(s => s.name);
-        if (names.length && !await confirmArchive(names)) return;
+        if (names.length && !await confirmArchive(names)) return false;
       } finally { clearTimeout(timeout); }
     }
     if (action === 'delete') {
@@ -2002,7 +2881,7 @@ export class Workspace {
       this.guard(v);
       await this.applyHomeMetadata(host, { ...current, status: 'deleted' });
       if (onTask) await this.back();
-      return;
+      return true;
     }
     const patch = action === 'rename' ? { title: title.trim() }
       : action === 'snooze' ? { snoozedUntil: title || null }
@@ -2014,6 +2893,7 @@ export class Workspace {
     this.guard(v);
     if (!matches(confirmed)) throw new Error('无法确认任务操作');
     await this.applyHomeMetadata(host, { ...current, ...confirmed });
+    return true;
   }
   async applyHomeMetadata(host, row) {
     const peer = this.home?.peers.get(host);
@@ -2066,6 +2946,8 @@ export class Workspace {
     return new TaskFileSearch((ch, args) => this.invoke(ch, args, version), this.state.taskDirectory);
   }
   taskMedia(path, kind, visible, onCancel) { return taskMedia(this, this.state.taskDirectory, path, kind, visible, onCancel); }
+  readAbsFile(absPath, visible) { return readAbsFile(this, absPath, visible); }
+  absMedia(absPath, kind, visible, onCancel) { return absMedia(this, absPath, kind, visible, onCancel); }
   deviceDesktop(host, visible) {
     const owner = this.session?.id, epoch = this.authEpoch;
     const permitted = () => !!owner && this.session?.id === owner && this.authEpoch === epoch &&
@@ -2077,6 +2959,17 @@ export class Workspace {
     if (!this.state.task || !this.state.linked || !this.state.taskTools) throw new Error('TASK_UNAVAILABLE');
     return desktopViewer(this);
   }
+  deviceTerminal(host, visible) {
+    const owner = this.session?.id, epoch = this.authEpoch;
+    const permitted = () => !!owner && this.session?.id === owner && this.authEpoch === epoch &&
+      !isSharedTaskPeer(host) && this.available(host) && !this.directoryRead?.has(host) && visible();
+    if (!permitted()) throw feedbackError('action_unavailable');
+    return remoteTerminalClient(this, host, '', permitted);
+  }
+  taskTerminal() {
+    if (!this.state.task || !this.state.linked || !this.state.taskTools) throw new Error('TASK_UNAVAILABLE');
+    return remoteTerminalClient(this, this.state.device, this.state.taskDirectory || '');
+  }
   async browse(path) {
     const result = await this.invoke('fs:list-dir', [{ path: path || '~' }], this.version);
     if (!result?.resolvedPath || !Array.isArray(result.entries)) throw new Error('电脑无法读取此目录');
@@ -2085,8 +2978,75 @@ export class Workspace {
       ...(result.drives || []).filter(d => !d.current), ...dirs
     ].map(e => ({ id: e.path, title: e.name })) };
   }
-  catalogOptions(directory, agent, providerId, modelId) {
-    const sections = buildMobileModelSections({ providers: directory.providers, agentKind: agent,
+  catalogOptions(directory, agent, providerId, modelId, forWorker = false) {
+    const builtIn = selectableBuiltInAgent(agent);
+    const rawProviders = Array.isArray(directory?.providers) ? directory.providers : [];
+    const providers = rawProviders.map(p => withEffectiveModelContextWindows({
+      ...p,
+      models: p?.models ? Object.fromEntries(Object.entries(p.models).map(([ag, list]) => [
+        ag, Array.isArray(list) ? list.map(m => m && typeof m === 'object' ? { ...m, efforts: Array.isArray(m.efforts) ? m.efforts : [] } : m) : list,
+      ])) : {},
+    }));
+    if (!forWorker && providers.length) {
+      const visibility = directory.modelVisibilityOverrides;
+      const unified = unifiedModelEntries({
+        providers,
+        agents: BUILTIN_AGENTS,
+        scope: this.newDraft ? 'draft' : 'session',
+        ...(builtIn && modelId ? { keepModel: { providerId: providerId || null, modelId, agent: builtIn } } : {}),
+        isVisible: (pId, model, ag) => visibility === undefined || isModelVisible(visibility[`${ag}:${pId}:${model.id}`], model.defaultEnabled),
+        includeHiddenProviders: true,
+      });
+      const hiddenIds = new Set(providers.filter(p => p.hidden === true).map(p => p.id));
+      const visibleEntries = hiddenIds.size === 0 ? unified : unified.filter(entry =>
+        !hiddenIds.has(entry.providerId) || (!!providerId && entry.providerId === providerId &&
+          (entry.modelId === modelId || Object.values(entry.capabilities).some(c => c?.wireModelId === modelId)))
+      );
+      if (visibleEntries.length) {
+        const providersById = new Map(providers.map(p => [p.id, p]));
+        const byProvider = new Map();
+        for (const p of providers) byProvider.set(p.id, []);
+        for (const entry of visibleEntries) {
+          if (!byProvider.has(entry.providerId)) byProvider.set(entry.providerId, []);
+          byProvider.get(entry.providerId).push(entry);
+        }
+        const activeSourceId = providerId || (builtIn ? buildMobileModelSections({
+          providers, agentKind: builtIn, selectedProviderId: providerId, selectedModelId: modelId,
+          existingSessionRoute: !this.newDraft, visibilityOverrides: visibility,
+        }).activeSourceId : '');
+        const options = [];
+        for (const [pId, entries] of byProvider) {
+          if (!entries.length) continue;
+          const provider = providersById.get(pId) || { id: pId, name: pId };
+          const source = providerBrand(provider);
+          entries.forEach((entry, index) => {
+            const pinned = builtIn && entry.candidates.includes(builtIn) &&
+              (entry.nativeAgent === null || entry.nativeAgent === builtIn) ? builtIn : undefined;
+            const targetAgent = pinned || entry.recommended;
+            const cap = entry.capabilities[targetAgent];
+            if (!cap) return;
+            const rawModel = Array.isArray(provider.models?.[targetAgent])
+              ? provider.models[targetAgent].find(m => m && (m.id === cap.wireModelId || m.id === entry.modelId))
+              : undefined;
+            options.push({
+              id: JSON.stringify([provider.id, cap.wireModelId]),
+              title: entry.displayName || cap.wireModelId,
+              summary: provider.name || provider.id,
+              model: cap.wireModelId,
+              provider: provider.id,
+              targetAgent,
+              ...modelControls(rawModel ? { ...rawModel, ...cap } : cap),
+              brand: modelBrand(entry.icon, source),
+              sectionBrand: index === 0 ? source : undefined,
+              activeSource: provider.id === activeSourceId,
+            });
+          });
+        }
+        if (options.length) return options;
+      }
+    }
+    if (!builtIn) return [];
+    const sections = buildMobileModelSections({ providers, agentKind: builtIn,
       selectedProviderId: providerId, selectedModelId: modelId,
       existingSessionRoute: !this.newDraft, visibilityOverrides: directory.modelVisibilityOverrides });
     return sections.sections.flatMap(({ provider, models }) => {
@@ -2096,7 +3056,7 @@ export class Workspace {
       return models.map((model, index) => ({
         id: JSON.stringify([provider.id, model.id]), kind: 'model', title: model.name || model.displayName || model.id,
         summary: sectionTitle, providerTitle: baseTitle, model: model.id, provider: provider.id,
-        agent, agents: [agent], recommendedAgent: agent,
+        agent: builtIn || agent, targetAgent: builtIn || agent, agents: [builtIn || agent], recommendedAgent: builtIn || agent,
         ...modelControls(model),
         contextLabel: formatContextWindow(model.contextWindow),
         brand: modelBrand(model.icon, source), sourceBrand: source,
@@ -2130,6 +3090,7 @@ export class Workspace {
 
   async readOptions(kind, v, agent, forWorker = false, read = (ch,args) => this.invoke(ch,args,v)) {
     let options;
+    const builtIn = selectableBuiltInAgent(agent);
     if (kind === 'model') {
       let directory;
       try {
@@ -2142,53 +3103,229 @@ export class Workspace {
         directory = null;
       }
       if (directory?.providers?.length || (this.newDraft && Array.isArray(directory?.providers))) {
-        if (forWorker && this.taskRow?.remoteHostId) {
+        if (forWorker && this.taskRow?.remoteHostId && builtIn) {
           directory = {...directory, providers:directory.providers.map(provider => ({...provider, models:{...provider.models,
-            [agent]:isLocalOnlyProviderForAgent(provider,agent) ? [] : (provider.models?.[agent] || []).filter(m => !isSubscriptionDirectRoute(m.id))}}))};
+            [builtIn]:isLocalOnlyProviderForAgent(provider,builtIn) ? [] : (provider.models?.[builtIn] || []).filter(m => !isSubscriptionDirectRoute(m.id))}}))};
         }
         if (!forWorker) {
           this.pickerProviders = directory.providers;
           this.modelVisibilityOverrides = directory.modelVisibilityOverrides;
           this.accountProvider = directory.providers.find(provider => provider.id === this.state.provider);
         }
-        options = this.catalogOptions(directory, agent, this.state.provider, this.state.model);
+        options = this.catalogOptions(directory, agent, this.state.provider, this.state.model, forWorker);
       }
     }
     if (!options) {
-      const reported = agent === 'acp' ? (kind === 'permission' ? pluginEnginePermissionModes(await read('maker:list-plugin-engines', []).catch(err => {
+      const capAgent = builtIn || dbToMakerAgentKind(agent);
+      const reported = !builtIn ? (kind === 'permission' ? pluginEnginePermissionModes(await read('maker:list-plugin-engines', []).catch(err => {
         if (!['CHANNEL_NOT_ALLOWED', 'DEVICE_LINK_CHANNEL_NOT_ALLOWED', 'NOT_FOUND'].includes(err?.code)) throw err;
         return [];
-      }), this.state.provider || this.taskRow?.providerId) : []) : (await read('maker:get-capabilities', [agent]))?.[kind === 'model' ? 'availableModels' : 'permissionModes'];
+      }), this.state.provider || this.taskRow?.providerId) : []) : (await read('maker:get-capabilities', [capAgent]))?.[kind === 'model' ? 'availableModels' : 'permissionModes'];
       options = (reported || []).filter(o => o?.id && !(forWorker && this.taskRow?.remoteHostId && isSubscriptionDirectRoute(o.id))).map(o => {
         const currentSource = o.id === this.state.model && this.state.provider ? providerBrand({ id:this.state.provider }) : undefined;
         return { id: o.id, kind: kind === 'model' ? 'model' : undefined, title: o.displayName || o.label || o.id, summary: o.description || '', model: o.id,
-          agent: kind === 'model' ? agent : undefined, agents: kind === 'model' ? [agent] : undefined,
+          agent: kind === 'model' ? capAgent : undefined, targetAgent: capAgent, agents: kind === 'model' ? [capAgent] : undefined,
           runtimeProvider: o.id === this.state.model ? this.state.provider || '' : undefined,
           ...(kind === 'model' ? modelControls(o) : {}),
           brand: kind === 'model' ? modelBrand(o.icon, currentSource) : undefined };
       });
     }
+    if (kind === 'model' && !builtIn && !forWorker && !this.state.legacyPicker) {
+      let pluginOptions = [];
+      try {
+        const plugins = await read('maker:list-plugin-engines', []);
+        pluginOptions = normalizePluginEngineOptions(plugins, modelControls);
+      } catch {
+        pluginOptions = [];
+      }
+      if (pluginOptions.length) {
+        const seen = new Set(pluginOptions.map(o => o.id));
+        options = [...pluginOptions, ...options.filter(o => !seen.has(o.id))];
+      }
+    }
     this.guard(v);
     return options;
   }
 
-  readModels() {
+  clearModelBackoff(host) {
+    if (!this.modelBackoff) return;
+    if (!host) { this.modelBackoff.clear(); return; }
+    const prefix = host + '\0';
+    for (const key of [...this.modelBackoff.keys()]) {
+      if (key.startsWith(prefix)) this.modelBackoff.delete(key);
+    }
+  }
+
+  bumpPrLinkGeneration(deviceId) {
+    if (!this.prLinkGeneration) this.prLinkGeneration = new Map();
+    if (!deviceId) {
+      for (const id of [...this.prLinkGeneration.keys()]) {
+        this.prLinkGeneration.set(id, (this.prLinkGeneration.get(id) || 0) + 1);
+      }
+      return;
+    }
+    this.prLinkGeneration.set(deviceId, (this.prLinkGeneration.get(deviceId) || 0) + 1);
+  }
+
+  guardPrRead(deviceId, channel, read) {
+    if (!deviceId || !this.prReadSupport) return read();
+    const gen = String(this.prLinkGeneration?.get(deviceId) || 0);
+    return this.prReadSupport.guard(deviceId, gen, channel, read);
+  }
+
+  isSharedGuest() {
+    return !!this.state.device && isSharedTaskPeer(this.state.device);
+  }
+
+  hiddenGroups() {
+    return this.companions?.hiddenGroups?.() || [];
+  }
+
+  async restoreHiddenGroup(groupId) {
+    if (!this.companions?.restoreHiddenGroup) return false;
+    return this.companions.restoreHiddenGroup(groupId);
+  }
+
+  async recentProjects(force = false) {
+    const device = this.state.device;
+    if (!device || !this.state.linked || isSharedTaskPeer(device)) return [];
+    const now = Date.now();
+    const cached = this.recentProjectsCache?.get(device);
+    if (!force && cached && !cached.failed && now - cached.at < 3000) {
+      return cached.paths;
+    }
+    const version = this.version;
+    try {
+      const raw = await this.invoke('local-db:recent-workdirs:list', [], version);
+      const list = Array.isArray(raw) ? raw : Array.isArray(raw?.workdirs) ? raw.workdirs : [];
+      const seen = new Set();
+      const paths = [];
+      for (const entry of list) {
+        const p = typeof entry === 'string'
+          ? entry.trim()
+          : typeof entry?.path === 'string'
+            ? entry.path.trim()
+            : typeof entry?.workingDir === 'string'
+              ? entry.workingDir.trim()
+              : '';
+        if (p && !seen.has(p)) { seen.add(p); paths.push(p); }
+      }
+      this.recentProjectsCache?.set(device, { at: Date.now(), failed: false, paths });
+      return paths;
+    } catch {
+      this.recentProjectsCache?.set(device, { at: Date.now(), failed: true, paths: cached?.paths || [] });
+      return cached?.paths || [];
+    }
+  }
+
+  async invokeMakerMemory(actionId, input) {
+    if (!this.state.device || !this.state.linked || this.isSharedGuest()) {
+      throw feedbackError('action_unavailable');
+    }
+    const version = this.version;
+    let raw;
+    try {
+      raw = await this.invoke('maker:remote-resources:invoke', [{
+        client: { protocolVersion: 1, primitives: [] },
+        collectionId: 'maker-memory',
+        actionId,
+        input,
+      }], version);
+    } catch (error) {
+      if (['NOT_FOUND', 'UNSUPPORTED_CAPABILITY', 'CHANNEL_NOT_ALLOWED', 'DEVICE_LINK_CHANNEL_NOT_ALLOWED'].includes(error?.code)) {
+        const unsupported = new Error(error.message || 'MAKER_MEMORY_UNSUPPORTED');
+        unsupported.code = 'MAKER_MEMORY_UNSUPPORTED';
+        throw unsupported;
+      }
+      throw error;
+    }
+    const inner = raw && typeof raw === 'object' && 'result' in raw ? raw.result : raw;
+    if (inner?.ok === true) return inner.value;
+    const code = String(inner?.code || 'INTERNAL_ERROR');
+    const message = String(inner?.message || code);
+    const err = new Error(message);
+    err.code = code;
+    throw err;
+  }
+
+  async readMakerMemory(target) {
+    if (!target || !target.filename) {
+      const err = new Error('Missing filename');
+      err.code = 'INVALID_PARAMS';
+      throw err;
+    }
+    const workdir = this.state.taskWorkdir || this.state.taskDirectory || '';
+    const task = workdir
+      ? { workingDir: workdir, ...(this.state.taskRemoteHostId ? { remoteHostId: this.state.taskRemoteHostId } : {}) }
+      : undefined;
+    const input = {
+      filename: target.filename,
+      ...(target.scope ? { scope: target.scope } : {}),
+      ...(target.scope !== 'user' && task ? { task } : {}),
+      ...(target.scopeKey ? { scopeKey: target.scopeKey } : {}),
+    };
+    return this.invokeMakerMemory('read', input);
+  }
+
+  async updateMakerMemory(scopeKey, filename, title, body, expectedUpdatedAt) {
+    return this.invokeMakerMemory('update', { scopeKey, filename, title, body, expectedUpdatedAt });
+  }
+
+  async deleteMakerMemory(scopeKey, filename, expectedUpdatedAt) {
+    return this.invokeMakerMemory('delete', { scopeKey, filename, expectedUpdatedAt });
+  }
+
+  async retryAfterSafetyRefusal() {
+    if (!this.state.task || !this.state.linked || this.state.running) return;
+    let prompt = '';
+    const rows = this.state.messages || [];
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const row = rows[i];
+      if (!row || row.role !== 'user' || row.realUser === false || row.continuation) continue;
+      const text = String(row.messageText || row.title || '').trim();
+      if (text) { prompt = text; break; }
+    }
+    if (!prompt) throw feedbackError('safety_retry_empty');
+    return this.send(prompt);
+  }
+
+  readModels({ force = false } = {}) {
+    const backoffKey = (this.state.device || '') + '\0' + (this.state.agent || '');
+    if (!force) {
+      const backoff = this.modelBackoff?.get(backoffKey);
+      if (backoff && Date.now() < backoff.until) {
+        return Promise.resolve(this.modelOptionsAgent === this.state.agent && this.modelOptions ? this.modelOptions : []);
+      }
+    }
     const key = JSON.stringify([this.version, this.state.agent, this.state.provider, this.state.model]);
     if (this.modelQuery?.key === key) return this.modelQuery.promise;
     const query = { key };
     this.modelQuery = query;
+    const hostAtCall = this.state.device || '';
+    const agentAtCall = this.state.agent || '';
     query.promise = this.readOptions('model', this.version, this.state.agent).then(options => {
+      this.modelBackoff?.delete(hostAtCall + '\0' + agentAtCall);
       if (this.modelQuery !== query || key !== JSON.stringify([this.version, this.state.agent, this.state.provider, this.state.model])) return [];
       this.modelOptionsAgent = this.state.agent;
       this.modelOptions = options;
       this.show({ model: this.state.model });
       return options;
+    }, error => {
+      if (isTransientRemoteError(error) || error?.code === 'INVOKE_TIMEOUT' || error?.code === 'LINK_NOT_OPEN') {
+        const bKey = hostAtCall + '\0' + agentAtCall;
+        const prev = this.modelBackoff?.get(bKey);
+        const failures = (prev?.failures || 0) + 1;
+        const delays = [5000, 10000, 20000, 60000];
+        const delay = delays[Math.min(failures - 1, delays.length - 1)];
+        this.modelBackoff?.set(bKey, { failures, until: Date.now() + delay });
+      }
+      throw error;
     }).finally(() => { if (this.modelQuery === query) this.modelQuery = undefined; });
     return query.promise;
   }
 
   loadComposerModel() {
-    if (this.state.linked && this.state.model && !this.state.modelInfo) return this.readModels().catch(() => {});
+    if (this.state.linked && this.state.model && !this.state.modelInfo) return this.readModels({ force: false }).catch(() => {});
   }
 
   async optionalRead(channel, args, v, fallback = null) {
@@ -2375,7 +3512,7 @@ export class Workspace {
     this.guard(v);
     if (draft !== this.newDraft || task !== this.state.task) return [];
     const agent = this.state.agent;
-    const options = kind === 'model' ? await this.readModels() : await this.readOptions(kind, v, this.state.agent);
+    const options = kind === 'model' ? await this.readModels({ force: true }) : await this.readOptions(kind, v, this.state.agent);
     this.guard(v);
     if (draft !== this.newDraft || task !== this.state.task || agent !== this.state.agent) return [];
     this.preferenceList = { v, kind, options, draft, task, agent };
@@ -2391,21 +3528,23 @@ export class Workspace {
   }
 
   async pickerCapabilities(list, agent = list.agent) {
+    const builtIn = selectableBuiltInAgent(agent);
+    if (!builtIn) return {};
     list.capabilitiesByAgent ??= {};
-    if (!list.capabilitiesByAgent[agent]) {
-      list.capabilitiesByAgent[agent] = this.invoke('maker:get-capabilities', [agent], list.v).catch(error => {
+    if (!list.capabilitiesByAgent[builtIn]) {
+      list.capabilitiesByAgent[builtIn] = this.invoke('maker:get-capabilities', [builtIn], list.v).catch(error => {
         if (missingPickerChannel(error)) return {};
-        delete list.capabilitiesByAgent[agent];
+        delete list.capabilitiesByAgent[builtIn];
         throw error;
       });
     }
-    return list.capabilitiesByAgent[agent];
+    return list.capabilitiesByAgent[builtIn];
   }
 
   optionPresetKey(option, agent) {
     if (option.kind === 'group') return JSON.stringify(['group', option.modelGroupId]);
     if (option.kind === 'plugin') return JSON.stringify(['acp', option.provider, option.model]);
-    return JSON.stringify([agent || option.agent || this.state.agent, option.provider || '', option.model]);
+    return JSON.stringify([agent || option.agent || option.targetAgent || this.state.agent, option.provider || '', option.model]);
   }
 
   isOptionSelected(option) {
@@ -2414,7 +3553,7 @@ export class Workspace {
 
   async modelSettings(id, inspect = true) {
     const list = this.preferenceList, option = this.preferenceOption('model', id, list);
-    const targetAgent = option.agent || list.agent;
+    const targetAgent = option.agent || option.targetAgent || list.agent;
     const presetKey = this.optionPresetKey(option, targetAgent);
     const key = this.key(JSON.stringify(['model-parameters', targetAgent, option.provider || '', option.model]), this.state.device, '');
     const savedFromCtx = this.pickerContext?.presets?.[presetKey];
@@ -2736,9 +3875,10 @@ export class Workspace {
           this.show(patch);
         } else {
           const provider = option.provider || option.runtimeProvider || '';
-          const targetAgent = option.agent || this.state.agent;
+          const targetAgent = option.agent || option.targetAgent || this.state.agent;
           const patch = { agent: targetAgent, model: option.model, provider, agentDeviceId: option.remoteDeviceId || '', modelGroupId: '', modelGroupName: '', effort: settings.effort, fastMode: settings.fastMode };
           Object.assign(this.newDraft, patch);
+          this.modelOptionsAgent = targetAgent;
           this.show(patch);
         }
       } else {
@@ -2824,7 +3964,7 @@ export class Workspace {
       }
       return;
     }
-    const targetAgent = option.agent || this.state.agent;
+    const targetAgent = option.agent || option.targetAgent || this.state.agent;
     const targetDevice = option.remoteDeviceId || '';
     const needSwitch = (targetAgent && (targetAgent !== this.state.agent || (persistedAgent && targetAgent !== persistedAgent))) ||
       (!shared && (targetDevice !== (this.state.agentDeviceId || '') || targetDevice !== (this.taskRow?.agentDeviceId || '')));
@@ -2873,9 +4013,22 @@ export class Workspace {
     const choice=resolveWorktreeEligibility(detection || {},project);
     if (choice.status !== 'eligible') return;
     const branches=list ? (await this.invoke('worktree:list-branches',[{baseRepo:choice.baseRepo}],v))?.branches : [];
+    const canDefer = detection?.supportsOnDemand === true;
+    const savedMap = this.session?.id && this.cache ? await this.cache.read([this.session.id, this.state.device, '', 'worktree-mode']).catch(() => undefined) : undefined;
+    const savedMode = savedMap && typeof savedMap === 'object' && typeof savedMap[choice.baseRepo] === 'string' ? savedMap[choice.baseRepo] : '';
+    const onDemand = savedMode === 'immediate' ? false : canDefer;
     this.guard(v);
-    return {status:choice.status, baseRepo:choice.baseRepo, sourceBranch:choice.sourceBranch,
+    return {status:choice.status, baseRepo:choice.baseRepo, sourceBranch:choice.sourceBranch, canDefer, onDemand, savedMode,
       branches:[...new Set([choice.sourceBranch,...(Array.isArray(branches)?branches.filter(branch=>typeof branch==='string' && branch):[])])]};
+  }
+  async saveWorktreeMode(baseRepo, mode) {
+    if (!this.session?.id || !this.state.device || !baseRepo || !this.cache) return;
+    if (!['main', 'on-demand', 'immediate'].includes(mode)) return;
+    const key = [this.session.id, this.state.device, '', 'worktree-mode'];
+    const current = await this.cache.read(key).catch(() => undefined);
+    const next = current && typeof current === 'object' ? { ...current } : {};
+    next[baseRepo] = mode;
+    await this.cache.write(key, next).catch(() => {});
   }
   async canCreateWithModel(agent, providerId, modelId, isHostDefault, version) {
     if (this.state.legacyPicker) return isHostDefault;
@@ -2902,10 +4055,13 @@ export class Workspace {
     let intent = await this.cache.read(key);
     this.guard(version);
     const attachments = this.newDraft ? this.state.attachments.slice() : [];
+    if (attachments.some(a => a.image) && this.state.modelInfo?.supportsImageInput === false) {
+      throw feedbackError('image_input_unsupported');
+    }
     const options = {};
     if (worktree) {
       if (!project || !worktree.baseRepo || !worktree.sourceBranch) throw feedbackError('action_unavailable');
-      options.worktree={baseRepo:worktree.baseRepo,sourceBranch:worktree.sourceBranch};
+      options.worktree={baseRepo:worktree.baseRepo,sourceBranch:worktree.sourceBranch,...(worktree.onDemand ? { onDemand: true } : {})};
     }
     if (this.newDraft?.modelGroupId) Object.assign(options, { modelGroupId: this.newDraft.modelGroupId, modelGroupName: this.newDraft.modelGroupName || '' });
     if (this.newDraft?.model && !this.newDraft?.modelGroupId) Object.assign(options, { model: this.newDraft.model,
@@ -2975,7 +4131,9 @@ export class Workspace {
           if (ack?.discarded!==true) throw feedbackError('action_unavailable');
           intent.id=util.generateRandomUUID(true);
         }
-        intent.treeRequest=buildWorktreeCreateRequest({sessionId:intent.id,eligibility:eligible,sourceBranch:selection.sourceBranch,
+        intent.treeRequest=buildWorktreeCreateRequest({
+          ...onDemandWorktreeRequest(selection.onDemand === true && eligible.canDefer === true, agentKind, agentDeviceId),
+          sessionId:intent.id,eligibility:eligible,sourceBranch:selection.sourceBranch,
           suggestedName:null,recoveryKey:util.generateRandomUUID(true)});
         await this.cache.write(key,intent);
         this.guard(version);
@@ -3079,11 +4237,14 @@ export class Workspace {
     const epoch = this.queueEpoch;
     const projection = await this.invoke('maker:input:get-projection', ids, version);
     this.deliverySupported = projection?.inputDeliveryVersion === 1;
+    this.clearBoundaryMs = typeof projection?.clearBoundaryMs === 'number' && Number.isFinite(projection.clearBoundaryMs)
+      ? projection.clearBoundaryMs
+      : undefined;
     if (epoch === this.queueEpoch) queueProjection(this,projection);
     if (!pending || this.pending !== pending) return;
     const receipt = projection?.deliveryReceipts?.find(r => r.clientId === pending.id);
     const accepted = ['accepted','pending','removed'].includes(receipt?.state) ||
-      projection?.pendingQueue?.some(r => r.clientId === pending.id) ||
+      isSafeProjectionAccepted(projection, pending.id) ||
       this.state.messages.some(r => r.clientId === pending.id || r.id === pending.id);
     if (accepted) return this.acknowledge(pending, version);
     if (!this.deliverySupported) {
@@ -3176,7 +4337,14 @@ export class Workspace {
     return this.sending;
   }
   async sendOnce(text, original = false) {
-    if ((!original && !text.trim() && !this.state.attachments.length) || this.transfer || !this.ready || !this.state.task || !this.state.linked) throw new Error('请先连接任务');
+    if (!original && !text.trim() && !this.state.attachments.length) throw new Error('请先连接任务');
+    if (!original && this.state.attachments.some(a => a.image) && this.state.modelInfo?.supportsImageInput === false) {
+      throw feedbackError('image_input_unsupported');
+    }
+    if (this.state.reconnecting && this.state.task && (!this.state.linked || !this.ready)) {
+      await this.waitUntilLinked(8000);
+    }
+    if (this.transfer || !this.ready || !this.state.task || !this.state.linked) throw new Error('请先连接任务');
     const version = this.version;
     const task = this.state.task;
     if (this.pending) {
@@ -3222,7 +4390,7 @@ export class Workspace {
   }
   validateSendSession(task, row, liveIntent = undefined) {
     if (this.companion && (row?.source !== 'bot' || row.status !== 'active')) throw Object.assign(new Error('伙伴会话已不可用'), { code: 'COMPANION_CHANGED' });
-    if (!row || row.id !== task || !row.workingDir) throw new Error('无法确认任务工作目录');
+    if (!row || row.id !== task || (row.workspaceKind !== 'dialogue' && !row.workingDir)) throw new Error('无法确认任务工作目录');
     const intent = liveIntent !== undefined ? liveIntent : (pendingIntentOrNull(row.agentSwitchIntent) || pendingIntentOrNull(this.switchIntent));
     const effAgent = normalizeAgent(intent?.targetAgentKind || row.agentKind || this.state.agent);
     const effModel = intent?.model || row.model || this.state.model;
@@ -3236,36 +4404,59 @@ export class Workspace {
   async enqueuePending(task, version, row, pending) {
     const { id: clientId, text, metadata } = pending;
     const { agentReferences, replyQuote, ...textMetadata } = metadata || {};
+    const trimmedText = pending.modelText ? text : String(text || '').trim();
     const createdAt = new Date().toISOString();
+    const workingDir = row.workingDir || '';
+    if (row.status === 'archived') {
+      await this.invoke('local-db:sessions:patch-meta', [task, { status: 'active' }], version).catch(() => {});
+      this.guard(version);
+    }
+    const planModeValue = pending.modelText ? false : row.planMode;
     const createOpts = {
-      agentKind: dbToMakerAgentKind(row.agentKind), workingDir: row.workingDir,
+      agentKind: dbToMakerAgentKind(row.agentKind), workingDir,
       model: row.model, effort: row.effort || '', permissionMode: permissionModeOrAsk(row.permissionMode),
-      fastMode: row.fastMode, planMode: pending.modelText ? false : row.planMode, projectDir: row.projectDir || undefined,
+      fastMode: row.fastMode,
+      ...(planModeValue !== undefined ? { planMode: planModeValue } : {}),
+      projectDir: row.projectDir || undefined,
       providerId: row.providerId || undefined, remoteHostId: row.remoteHostId || undefined,
       ...(row.agentDeviceId ? { agentDeviceId: row.agentDeviceId } : {}),
       resumeSessionId: row.sdkSessionId || undefined, displayReasoning: 'summarized'
     };
     const attachments = pending.attachments || [];
     const { images, files } = messageMedia(attachments);
-    let agentText = pending.modelText || text;
-    if (!pending.independent && !isSharedTaskPeer(this.state.device) && parseGhostCommandWord(text) && !splitGhostDirective(text)) {
+    let agentText = pending.modelText || trimmedText;
+    if (!pending.independent && !isSharedTaskPeer(this.state.device) && parseGhostCommandWord(trimmedText) && !splitGhostDirective(trimmedText)) {
       try {
-        const roster = await this.invoke('ghosts:composer-list', row.workingDir ? [row.workingDir] : [],version);
-        agentText = expandGhostCommand(text,Array.isArray(roster) ? roster : []);
+        const roster = await readComposerPlugins((ch, args) => this.invoke(ch, args, version), {
+          owner: this.session?.id, host: this.state.device, dir: workingDir,
+        });
+        agentText = expandGhostCommand(trimmedText, Array.isArray(roster) ? roster : []);
       } catch (error) {
         if (!['CHANNEL_NOT_ALLOWED','DEVICE_LINK_CHANNEL_NOT_ALLOWED','UNSUPPORTED_CAPABILITY'].includes(error.code)) throw error;
       }
       this.guard(version);
     }
     const item = {
+      ...(this.deliverySupported ? { durableDelivery: true } : {}),
       ...(attachments.length ? { files: attachments } : {}),
       ...(agentReferences?.length ? { agentReferences } : {}),
-      clientId, text:agentText, uiLanguage: this.locale || 'zh-CN', workingDir: row.workingDir,
+      clientId, text:agentText, uiLanguage: this.locale || 'zh-CN', workingDir,
       model: row.model, effort: createOpts.effort, permissionMode: createOpts.permissionMode,
-      persistedContent: JSON.stringify({ text, images, files, ...metadata }),
-      chatMessage: { clientId, role: 'user', content: text, ...textMetadata, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), isStreaming: false, createdAt },
+      persistedContent: JSON.stringify({ text: trimmedText, images, files, ...metadata }),
+      chatMessage: { clientId, role: 'user', content: trimmedText, ...textMetadata, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), isStreaming: false, createdAt },
       createOpts
     };
+    if (!pending.independent && !pending.editTarget && version === this.version) {
+      const detail = attachments.map(a => a.name).filter(Boolean).join(', ');
+      this.show({
+        sendingMessage: {
+          id: clientId,
+          title: trimmedText || attachments[0]?.name || '…',
+          detail,
+          ...(replyQuote ? { quote: replyQuote } : {}),
+        },
+      });
+    }
     try {
       const paused = this.queuePaused === true;
       let steered = false;
@@ -3275,10 +4466,28 @@ export class Workspace {
           if (!['CHANNEL_NOT_ALLOWED','DEVICE_LINK_CHANNEL_NOT_ALLOWED','UNSUPPORTED_CAPABILITY'].includes(error.code)) throw error;
         }
       }
+      if (steered && version === this.version && this.state.sendingMessage?.id === clientId) {
+        this.show({ sendingMessage: undefined });
+      }
       if (!steered) {
         const epoch = this.queueEpoch;
-        const projection = await this.invoke('maker:input:enqueue', [task, item, { sendAtMs: Date.now() }], version);
-        if (pending.modelText && projection?.pendingQueue && epoch === this.queueEpoch) queueProjection(this, projection);
+        const enqueueOpts = {
+          sendAtMs: Date.now(),
+          ...(this.clearBoundaryMs !== undefined ? { expectedClearBoundaryMs: this.clearBoundaryMs } : {}),
+        };
+        const projection = await this.invoke('maker:input:enqueue', [task, item, enqueueOpts], version);
+        if (typeof projection?.clearBoundaryMs === 'number' && Number.isFinite(projection.clearBoundaryMs)) {
+          this.clearBoundaryMs = projection.clearBoundaryMs;
+        }
+        const returnedHasItem = Array.isArray(projection?.pendingQueue) && projection.pendingQueue.some(r => r?.clientId === clientId);
+        const alreadyKnown = this.queuedItems?.some(r => r?.clientId === clientId) ||
+          this.state.messages?.some(m => m?.clientId === clientId);
+        if (projection?.pendingQueue && (epoch === this.queueEpoch || (returnedHasItem && !alreadyKnown))) {
+          queueProjection(this, projection);
+        }
+        if (returnedHasItem && version === this.version && this.state.sendingMessage?.id === clientId) {
+          this.show({ sendingMessage: undefined });
+        }
         if (pending.modelText && paused && projection?.queuePaused && this.queuePaused) {
           const revision = this.queueEpoch;
           const resumed = await this.invoke('maker:input:resume', [task], version);
@@ -3286,11 +4495,32 @@ export class Workspace {
         }
       }
     } catch (error) {
-      if (version === this.version) this.show({ retryable: false, delivery: feedbackText('send_receipt'), pendingLabel: pending.text || pending.attachments?.[0]?.name || '附件' });
+      this.recordDiagnostic('error', 'send', `enqueue failed (${error?.code || 'ERR'}): ${error?.remoteMessage || error?.message || ''}`);
+      if (version === this.version) {
+        if (isPreAcceptanceEnqueueRefusal(error) && this.pending === pending) {
+          this.pending = null;
+          await this.cache.write(this.key('outbox'), null).catch(() => {});
+          if (version === this.version) this.show({ retryable: false, delivery: '', pendingLabel: '', sendingMessage: undefined });
+        } else {
+          this.show({ retryable: false, delivery: feedbackText('send_receipt'), pendingLabel: pending.text || pending.attachments?.[0]?.name || '附件', sendingMessage: undefined });
+        }
+      }
       throw error;
     }
     await this.acknowledge(pending, version);
+    if (version === this.version && this.state.sendingMessage?.id === clientId && !this.state.queue?.some(r => r.id === clientId)) {
+      this.scheduleHistory();
+    }
 
+  }
+  recordDiagnostic(level, tag, message) {
+    if (!this.diagnosticLogs) this.diagnosticLogs = [];
+    const d = new Date();
+    const ts = [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, '0')).join(':');
+    this.diagnosticLogs.push(`[${ts}] [${String(level || 'info').toUpperCase()}] [${tag}] ${sanitizeDiagText(message)}`);
+    if (this.diagnosticLogs.length > MAX_DIAGNOSTIC_LOGS) {
+      this.diagnosticLogs.splice(0, this.diagnosticLogs.length - MAX_DIAGNOSTIC_LOGS);
+    }
   }
   external(event) {
     if (event.agentNetInvitation) { this.report(feedbackError('guest_agent_net')); return; }
@@ -3420,7 +4650,7 @@ export class Workspace {
     if (!row || row.id !== target.task || row.hiddenAt || row.status === 'deleted') throw new Error('通知对应的任务已不可访问');
     const buddy = target.botId ? await this.notificationCompanion(target, row, before, current) : undefined;
     if (!current() || before !== this.version) return;
-    if (this.state.task === row.id && (!buddy || this.companion?.key === buddy.key)) {
+    if (this.ready && this.state.task === row.id && (!buddy || this.companion?.key === buddy.key)) {
       this.notificationOpened();
       await this.history(before);
       return;
@@ -3436,10 +4666,32 @@ export class Workspace {
   background() {
     this.backgrounded = true;
     if (!this.state.backgrounded) this.show({ backgrounded: true });
+    this.backgroundedAt = Date.now();
     this.peerRecovery?.pause();
+    this.show({ connectionSignal: true });
     this.cancelDiscovery();
     this.cancelVoice();
     this.callController?.pauseForBackground?.().catch(() => {});
+    // Match official apps/mobile: release the heavy session:<id> stream on background so
+    // the computer stops streaming tokens over cellular/Wi-Fi and resumes push notifications.
+    if (this.client && this.state.device && this.state.task && this.state.linked && !isSharedTaskPeer(this.state.device)) {
+      const device = this.state.device, task = this.state.task;
+      this.backgroundUnsubscribed = { device, task };
+      this.client.invoke(device, 'device-link:unsubscribe', [{ topics: ['session:' + task] }]).catch(() => {});
+    }
+    // After background grace, cleanly close the relay socket so HarmonyOS process freezer
+    // does not leave a silent half-open zombie socket that stalls 12s on foreground return.
+    if (this.bgStopTimer) { clearTimeout(this.bgStopTimer); this.bgStopTimer = null; }
+    if (this.client && !this.callController && this.bgStopGraceMs > 0) {
+      const client = this.client;
+      this.bgStopTimer = setTimeout(() => {
+        this.bgStopTimer = null;
+        if (!this.backgrounded || this.client !== client || this.callController) return;
+        this.stoppedForBackground = true;
+        client.stop?.({ retainResultCache: true });
+      }, this.bgStopGraceMs);
+      this.bgStopTimer?.unref?.();
+    }
   }
   refreshHomeOnReturn() {
     if (!this.home || !this.directoryReady || this.state.relay !== 'online' || this.homeReturn) return;
@@ -3449,28 +4701,63 @@ export class Workspace {
       const syncing = this.home.sync(true, false);
       if (this.state.device && !this.state.linked) this.requestPeerRecovery(this.state.device);
       return syncing;
-    }).catch(error => { if (this.client === client) this.report(error); }).finally(() => { if (this.homeReturn === read) this.homeReturn = undefined; });
+    }).catch(error => { if (this.client === client && !isTransientRecoveryError(error)) this.report(error); }).finally(() => { if (this.homeReturn === read) this.homeReturn = undefined; });
     this.homeReturn = read;
     return read;
   }
   foreground() {
     this.backgrounded = false;
     if (this.state.backgrounded) this.show({ backgrounded: false });
+    if (this.bgStopTimer) { clearTimeout(this.bgStopTimer); this.bgStopTimer = null; }
+    const bgElapsed = this.backgroundedAt ? Date.now() - this.backgroundedAt : 0;
+    this.backgroundedAt = 0;
+    const wasStopped = this.stoppedForBackground;
+    this.stoppedForBackground = false;
+    this.show({ connectionSignal: true });
     if (this.context) this.native?.cleanExpiredShares?.(this.context).catch(() => {});
     this.peerRecovery?.resume();
+    let recycledSocket = false;
+    if (this.client) {
+      if (wasStopped) {
+        if (typeof this.client.connectNow === 'function') {
+          this.client.connectNow('foreground', { overrideCongestionCooldown: true, keepInFlightAttempt: true });
+        } else {
+          this.client.start?.();
+        }
+        recycledSocket = true;
+      } else if (this.client.getStatus?.() === 'online') {
+        if (bgElapsed > this.bgSuspendSuspectMs && !this.callController && typeof this.client.restartConnection === 'function') {
+          this.client.restartConnection('foreground-suspend');
+          recycledSocket = true;
+        } else {
+          this.client.notifyNetworkChanged?.({ urgent: true });
+        }
+      } else {
+        this.client.connectNow?.('foreground', { overrideCongestionCooldown: true, keepInFlightAttempt: true });
+      }
+    }
+    const resubscribe = !!(this.backgroundUnsubscribed &&
+      this.backgroundUnsubscribed.device === this.state.device &&
+      this.backgroundUnsubscribed.task === this.state.task);
+    this.backgroundUnsubscribed = null;
     if (this.state.task && this.state.linked) this.refreshAfterTask = true;
-    else this.refreshHomeOnReturn();
+    else if (!recycledSocket) this.refreshHomeOnReturn();
+    if (!recycledSocket && this.home && this.state.relay === 'online') {
+      for (const peerId of this.home.peers.keys()) {
+        if (this.available(peerId)) this.home.flushPendingReadReceipts(peerId).catch(() => {});
+      }
+    }
     if (this.companions && !this.state.task) {
       if (this.companions.open) this.companions.readRoom();
       else this.refreshCompanions().catch(() => {});
     }
     const version = this.version;
-    if (!this.session || this.state.relay !== 'online' || !this.state.linked || !this.state.task ||
+    if (recycledSocket || !this.session || this.state.relay !== 'online' || !this.state.linked || !this.state.task ||
         !this.ready || this.foregroundRead?.version === version) return;
     const read = { version };
     this.foregroundRead = read;
-    void this.attachTask(version, false)
-      .catch(error => { if (version === this.version) this.report(error); })
+    void this.attachTask(version, resubscribe)
+      .catch(error => { if (version === this.version && !isTransientRecoveryError(error)) this.report(error); })
       .finally(() => { if (this.foregroundRead === read) this.foregroundRead = null; });
   }
   async publishSelfName(name) {
@@ -3562,13 +4849,19 @@ export class Workspace {
   }
   cachedThumbnail(path) {
     const hit = this.historyThumbnails.get(path);
-    return hit?.until > Date.now() ? hit.uri : '';
+    if (hit?.until > Date.now()) {
+      this.historyThumbnails.delete(path);
+      this.historyThumbnails.set(path, hit);
+      return hit.uri;
+    }
+    return '';
   }
   thumbnail(file, visible, refresh = false) {
     const version = this.version;
     const read = async () => {
-      if (!visible() || version !== this.version || !this.state.task || !file.mimeType?.startsWith('image/')) return '';
-      const path = file.path;
+      if (!visible() || version !== this.version || !this.state.task || (!file.image && !file.mimeType?.startsWith('image/'))) return '';
+      const path = file.previewPath || file.path;
+      if (!path) return '';
       const local = !refresh && this.localPreview(path);
       if (local) return local;
       if (refresh) this.historyThumbnails.delete(path);
@@ -3579,8 +4872,9 @@ export class Workspace {
       try {
         const result = await this.resolveTaskMedia(path, true, version, false, refresh);
         this.guard(version);
+        this.historyThumbnails.delete(path);
         this.historyThumbnails.set(path, result);
-        if (this.historyThumbnails.size > 20) this.historyThumbnails.delete(this.historyThumbnails.keys().next().value);
+        if (this.historyThumbnails.size > 64) this.historyThumbnails.delete(this.historyThumbnails.keys().next().value);
         return visible() ? result.uri : '';
       } catch { return ''; }
     };
@@ -3664,9 +4958,13 @@ export class Workspace {
   uploadStatus(batch) {
     const pendingUploads = batch.items.filter(item => !item.fileId && !item.removed)
       .map(item => ({ id: item.id, title: item.name, previewUri: item.previewUri, failed: !!item.error, uploading: !!item.active }));
-    const uploadPending = pendingUploads.some(item => !item.failed) || batch.items.some(item => item.active && !item.removed && !item.error);
+    const activeItems = batch.items.filter(item => item.active && !item.removed && !item.error);
+    const uploadPending = pendingUploads.some(item => !item.failed) || activeItems.length > 0;
+    const reported = activeItems.filter(item => Number.isFinite(item.progress) && item.progress > 0);
+    const pct = reported.length ? Math.min(99, Math.round(reported.reduce((sum, item) => sum + item.progress, 0) / activeItems.length)) : 0;
+    const uploadingLabel = pct > 0 ? feedbackText('uploading') + ' ' + pct + '%' : feedbackText('uploading');
     return { pendingUploads, pickingFiles: batch.picking, uploadPending,
-      transfer: uploadPending ? feedbackText('uploading') : batch.picking ? feedbackText('picking') : '',
+      transfer: uploadPending ? uploadingLabel : batch.picking ? feedbackText('picking') : '',
       failedFile: pendingUploads.find(item => item.failed)?.title || '' };
   }
   beginUploads(batch) {
@@ -3680,10 +4978,19 @@ export class Workspace {
     if (this.uploadBatch !== batch) return;
     const active = batch.items.filter(item => item.active);
     for (const item of batch.items) {
-      if (active.length >= 2) break;
+      if (active.length >= 3) break;
       if (item.fileId || item.error || item.removed || item.active) continue;
       if (active.some(other => other.name === item.name)) continue;
-      item.active = { tickets: this.uploadTickets, cancelled: false };
+      item.progress = 0;
+      item.active = {
+        tickets: this.uploadTickets,
+        cancelled: false,
+        onProgress: pct => {
+          if (this.uploadBatch !== batch || !item.active || item.removed || item.progress === pct) return;
+          item.progress = pct;
+          this.show(this.uploadStatus(batch));
+        },
+      };
       active.push(item);
       this.uploadItem(batch, item);
     }
@@ -3973,7 +5280,24 @@ export class Workspace {
     this.refreshAfterTask = false;
     this.directoryRead = this.directoryFlight = undefined;
     if (this.home) this.home.status = 'active';
+    this.home?.clearPendingReadReceipts?.(owner);
+    this.home?.clearManualUnreadHold?.(owner);
     this.home?.clear(false);
+    if (this.avatarNoticeTimer) { clearTimeout(this.avatarNoticeTimer); this.avatarNoticeTimer = null; }
+    this.avatarNoticeReady = false;
+    if (this.linkNoticeTimer) { clearTimeout(this.linkNoticeTimer); this.linkNoticeTimer = null; }
+    this.linkNoticeReady = false;
+    if (this.bgStopTimer) { clearTimeout(this.bgStopTimer); this.bgStopTimer = null; }
+    this.backgroundedAt = 0;
+    this.stoppedForBackground = false;
+    this.streamPreservedAcrossReconnect = false;
+    this.notifyLinkedWaiters(false);
+    this.clearModelBackoff();
+    this.prReadSupport?.forget();
+    this.prLinkGeneration?.clear();
+    this.recentProjectsCache?.clear();
+    this.clearTaskSnapshots();
+    invalidateComposerPlugins();
     this.directoryReady = false;
     this.client = null;
     this.session = null;

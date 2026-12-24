@@ -8,11 +8,14 @@ export struct ModelPickerRow {
   @StorageProp('uiTypeScale') private uiScale: number = 1;
   @Prop option: PreferenceOption;
   @Prop selected: boolean = false;
+  @Prop activeEffort: string = '';
+  @Prop quotaLabel: string = '';
   @Prop available: boolean = true;
   @Prop locale: string = 'zh-CN';
   choose: () => void = () => {};
   configure: () => void = () => {};
   quickChange: (patch: ModelParameterChange) => void = () => {};
+  changeEffort?: (effort: string) => void = undefined;
 
   private hasQuickMenu(): boolean {
     return (this.option.efforts?.length || 0) > 0 || !!this.option.supportsFast;
@@ -35,16 +38,19 @@ export struct ModelPickerRow {
       const badge = agentShortBadge(this.option.agent);
       if (badge) parts.push(badge);
     }
-    if (this.option.contextLabel) parts.push(this.option.contextLabel);
-    if (this.option.quotaLabel) parts.push(this.option.quotaLabel);
+    const ctx = this.option.contextLabel || formatContextWindow(this.option.contextWindow);
+    if (ctx) parts.push(ctx);
+    const quota = this.option.quotaLabel || this.quotaLabel;
+    if (quota) parts.push(quota);
     if (!parts.length && !this.option.provider && this.option.summary) parts.push(this.option.summary);
     return parts.join(' · ');
   }
 
   private quickChipLabel(): string {
     const parts: string[] = [];
-    if (this.option.effort) {
-      parts.push(effortDisplayLabel(this.option.effort, this.locale, this.option.effortNames));
+    const eff = this.option.effort || (this.selected ? this.activeEffort : '');
+    if (eff) {
+      parts.push(effortDisplayLabel(eff, this.locale, this.option.effortNames));
     }
     if (this.option.fastMode) {
       parts.push(speedDisplayLabel(this.option.fastMode, this.locale));
@@ -59,10 +65,13 @@ export struct ModelPickerRow {
         MenuItemGroup({ header: managementText(this.locale, 'models.options.reasoningEffort') || '推理强度' }) {
           ForEach(this.option.efforts, (level: string) => {
             MenuItem({ content: effortDisplayLabel(level, this.locale, this.option.effortNames) })
-              .selected(this.option.effort === level)
+              .selected((this.option.effort || this.activeEffort) === level)
               .selectIcon(true)
               .onClick(() => {
-                if (level !== this.option.effort) this.quickChange({ effort: level });
+                if (level !== this.option.effort) {
+                  this.quickChange({ effort: level });
+                  if (this.changeEffort) this.changeEffort(level);
+                }
               })
           }, (level: string) => level)
         }
@@ -112,7 +121,7 @@ export struct ModelPickerRow {
           Column({ space: 2 }) {
             Row({ space: 6 }) {
               Text(this.option.title).fontSize(15 * this.uiScale).fontColor(this.option.disabled ? $r('app.color.muted') : $r('app.color.ink'))
-                .fontWeight(FontWeight.Medium).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '80%' })
+                .fontWeight(this.selected ? 600 : FontWeight.Medium).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '80%' })
               if (this.option.costMarks) {
                 Text(this.option.costMarks).fontSize(12 * this.uiScale).fontColor($r('app.color.faint')).maxLines(1)
               }
@@ -154,7 +163,7 @@ export struct ModelPickerRow {
           .accessibilityText($r('app.string.picker_configure_model', this.option.title)).accessibilityDescription(this.option.summary || '')
           .enabled(this.available).onClick(this.configure)
       }
-    }.width('100%').opacity(this.option.disabled ? 0.55 : 1)
+    }.width('100%').alignItems(VerticalAlign.Center).opacity(this.option.disabled ? 0.55 : 1)
   }
 }
 
@@ -197,9 +206,17 @@ export struct ModelSettingsPanel {
     return managementText(this.locale, 'models.picker.contextSuffix', { size }) || size;
   }
 
+  private hasMeta(): boolean {
+    return !!this.option.provider || !!this.agent || !!(this.option.contextWindow && this.option.contextWindow > 0);
+  }
+
+  private hasControls(): boolean {
+    return !!this.option.efforts?.length || !!this.settings.supportsFast;
+  }
+
   @Builder
   label(value: ResourceStr) {
-    Text(value).layoutWeight(1).fontSize(15 * this.uiScale).fontColor($r('app.color.ink'))
+    Text(value).layoutWeight(1).fontSize(15 * this.uiScale).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
   }
 
   @Builder
@@ -287,7 +304,7 @@ export struct ModelSettingsPanel {
           }.id('model-restore-recommended').constraintSize({ minHeight: 44 })
             .borderRadius(10).backgroundColor($r('app.color.chip')).enabled(this.available).onClick(this.restoreRecommended)
         }.width('100%').margin({ top: 14 })
-      }.width('100%').padding({ left: 24, right: 24, bottom: 16 })
+      }.width('100%').padding({ left: 20, right: 20, top: 4, bottom: 16 })
     }.align(Alignment.Top).width('100%').layoutWeight(1)
   }
 }

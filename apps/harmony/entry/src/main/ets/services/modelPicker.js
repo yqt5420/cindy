@@ -23,7 +23,8 @@ export function modelControls(model) {
   return {
     efforts, defaultEffort, effortNames: model.effortDisplayNames,
     supportsFast: !!(model.supportsFastMode || model.supportsUltrafastMode),
-    supportsUltrafast: !!model.supportsUltrafastMode, contextWindow: model.contextWindow
+    supportsUltrafast: !!model.supportsUltrafastMode, contextWindow: model.contextWindow,
+    ...(typeof model.supportsImageInput === 'boolean' ? { supportsImageInput: model.supportsImageInput } : {}),
   };
 }
 
@@ -40,7 +41,6 @@ export function modelParameters(option, saved, current) {
   const fastMode = allowsSpeed(current?.fastMode) ? current.fastMode : preset.fastMode ?? false;
   return { effort, fastMode, preset };
 }
-
 export function orderProviderCatalog(catalog) {
   if (!Array.isArray(catalog?.providerOrder) || !Array.isArray(catalog?.providers)) return catalog;
   const byId = new Map(catalog.providers.map(provider => [provider.id, provider]));
@@ -102,4 +102,55 @@ export function mergeRetainedCatalog(base, extra, route) {
     providers: [...base.providers.filter(provider => !kept.has(provider.id)), ...kept.values()],
     modelVisibilityOverrides: visibility,
   });
+}
+
+export function normalizePluginEngineOptions(raw, activeProviderId, activeModelId, brandResolver) {
+  const list = Array.isArray(raw) ? raw : Array.isArray(raw?.engines) ? raw.engines : [];
+  const options = [];
+  for (const engine of list) {
+    if (!engine || typeof engine !== 'object') continue;
+    const providerId = typeof engine.providerId === 'string' && engine.providerId
+      ? engine.providerId
+      : (typeof engine.key === 'string' && engine.key ? `acp-plugin:${engine.key}` : '');
+    if (!providerId) continue;
+    const isCurrentEngine = !!(activeProviderId && providerId === activeProviderId);
+    if (engine.hidden === true && !isCurrentEngine) continue;
+    if (engine.availability?.state === 'unavailable' && !isCurrentEngine) continue;
+    if (engine.hostModelRouting?.protocols?.length && (!Array.isArray(engine.models) || !engine.models.length) && !isCurrentEngine) continue;
+    const rawName = String(engine.name || engine.key || '插件引擎');
+    const isAntigravity = /antigravity/i.test([engine.ghostId, providerId, rawName, engine.harnessBrand].filter(Boolean).join(' '));
+    const engineName = isAntigravity && !/google|gemini/i.test(rawName)
+      ? rawName.replace(/antigravity/i, 'Google Gemini')
+      : rawName;
+    const rawModels = Array.isArray(engine.models) && engine.models.length
+      ? engine.models
+      : [{ id: 'default', displayName: engineName, efforts: [] }];
+    const sourceBrand = brandResolver ? brandResolver({
+      id: providerId,
+      name: engineName,
+      logoKind: isAntigravity ? 'google' : engine.logoKind,
+      customIcon: isAntigravity ? undefined : (engine.iconDataUrl || engine.customIcon),
+    }) : undefined;
+    rawModels.forEach((m, index) => {
+      const modelId = typeof m === 'string' ? m : String(m?.id || 'default');
+      const displayName = typeof m === 'string' ? m : String(m?.displayName || m?.name || modelId);
+      const controls = modelControls(typeof m === 'object' && m ? m : {});
+      options.push({
+        id: JSON.stringify([providerId, modelId]),
+        title: displayName,
+        summary: engineName,
+        model: modelId,
+        provider: providerId,
+        agentKind: 'acp',
+        targetAgent: 'acp',
+        ...controls,
+        supportsFast: false,
+        supportsUltrafast: false,
+        brand: sourceBrand,
+        sectionBrand: index === 0 ? sourceBrand : undefined,
+        activeSource: Boolean(isCurrentEngine || (activeModelId && modelId === activeModelId && !activeProviderId)),
+      });
+    });
+  }
+  return options;
 }

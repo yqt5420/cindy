@@ -9,6 +9,7 @@ import { cleanStaging, cleanExpiredShares, pickFile, uploadFile, uploadPublicAva
 import { callAudio, callPermission } from './callAudio';
 import { dictation } from './dictation';
 import { readSession, saveSession, request, notificationPreferences } from './platform';
+import { setClockForeground } from './sharedClock';
 import { parseSharedTaskInvitationIntent, parseAgentNetSharingInvitation, deviceLinkApiBaseUrl, chatApiBaseUrl } from './protocol.generated';
 
 let ability, listener, queued, sequence = 0;
@@ -88,7 +89,7 @@ async function unbindPush(token, access) {
 }
 const setting = id => 'cn.push.' + id;
 let lifecycle, onRotation;
-export function foreground(active) { lifecycle?.(active); }
+export function foreground(active) { setClockForeground(active); lifecycle?.(active); }
 
 function readAppVersion() {
   try {

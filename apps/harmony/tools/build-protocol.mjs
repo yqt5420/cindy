@@ -1,8 +1,8 @@
 import { build } from 'esbuild';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { legalFiles } from './distribution-files.mjs';
 import { fileURLToPath } from 'node:url';
 
@@ -97,6 +97,7 @@ const bundle = await build({
     resolveDir: root,
     contents: `
       export { resolveWorktreeEligibility, buildWorktreeCreateRequest, parseWorktreeCreateResult } from './apps/mobile/src/session/newSessionWorktree.ts';
+      export { planUploadImageResize, UPLOAD_IMAGE_MAX_LONG_EDGE, UPLOAD_IMAGE_MIN_SHORT_EDGE, UPLOAD_IMAGE_MAX_PIXELS, UPLOAD_IMAGE_HARD_MAX_LONG_EDGE } from './packages/maker-shared/src/uploadImageResize.ts';
       export { normalizeRemoteOpDirEntries, buildFileBrowserGridItems, filterFileNameMatches } from './packages/maker-shared/src/fileBrowserGrid.ts';
       export { formatGhostCommandInsertion, expandGhostCommand, parseGhostCommandWord, splitGhostDirective } from './packages/maker-shared/src/ghostCommand.ts';
       export { readSessionMenuAccountUsage } from './apps/mobile/src/session/readSessionMenuAccountUsage.ts';
@@ -121,7 +122,7 @@ const bundle = await build({
       export { isTeammateProjectPath } from './packages/maker-shared/src/teammateProject.ts';
       export { textComposerDocument, composerDocumentFromSerializedMessage, composerDocumentProjectedText, reconcileComposerProjectedText, serializeComposerDocument } from './apps/mobile/src/session/composerDocument.ts';
       export { filterMobileDesktopCommands, parseMobileDesktopCommand, buildLearnStartRequest } from './apps/mobile/src/session/desktopSlashCommands.ts';
-      export { buildQueueRowPresentation, queueItemVisibleText } from './packages/maker-shared/src/queue.ts';
+      export { buildQueueRowPresentation, queueItemVisibleText, isHiddenPendingQueueClientId, mapVisibleQueueTargetIndex, isExecutionPausedLocks, isQueueEffectivelyPaused, hasBlockingQueueInteractionLock } from './packages/maker-shared/src/queue.ts';
       export { prepareMobileQueuedSessionReferences, prepareMobileQueuedSessionReferencesForSteer } from './apps/mobile/src/session/sessionReferences.ts';
       export { parseGoalCommand } from './packages/maker-shared/src/goalCommand.ts';
       export { detectComposerPluginTrigger, appendComposerPluginTrigger, filterComposerPlugins, placeComposerPlugin } from './apps/mobile/src/session/composerPlugins.ts';
@@ -135,6 +136,7 @@ const bundle = await build({
       export { default as enTagNames } from './apps/mobile/src/i18n/locales/en/taskTags.json';
       export { PROJECT_EMOJIS, validProjectIcon } from './packages/maker-shared/src/projectIcons.ts';
       export { parseProjectDirectories } from './packages/maker-shared/src/projectDirectories.ts';
+      export { SIDEBAR_GET_PROJECT_ORDER_CHANNEL, SIDEBAR_APPLY_PROJECT_ORDER_CHANNEL, SIDEBAR_PROJECT_ORDER_CHANGED_CHANNEL, parseSyncedProjectOrderSnapshot, normalizeProjectOrderPath, isHostLocalProjectKey } from './packages/maker-shared/src/projectOrderSync.ts';
       export { parseHostProjectAliasesSnapshot, resolveProjectDirectories, projectAliasComparisonKey, PROJECT_SETTINGS_SET_CHANNEL, resolveProjectIcon, resolveProjectNotificationsMuted, PROJECT_ALIASES_GET_CHANNEL } from './packages/maker-shared/src/projectAliasSync.ts';
       export { PROJECT_AUTO_ICON_CHANNEL, PROJECT_ICON_IMAGE_CHANNEL, isProjectImage, isProjectImageDraft, parseAutomaticProjectIcon, parseProjectLetters, defaultProjectLetters, defaultProjectColor, projectDirectoryName } from './packages/maker-shared/src/projectIcons.ts';
       export { redactSensitiveText, requiresAgentErrorConfigurationChange } from './packages/maker-shared/src/errorRedaction.ts';
@@ -177,7 +179,7 @@ const bundle = await build({
       export { readSentPastedTextRanges, readSentSlashCommandRanges } from './apps/mobile/src/session/sentMessageAtoms.ts';
       export { boundAgentReferenceText, readAgentInputReferences } from './packages/maker-shared/src/agentInputProjection.ts';
       export { collectBotMessageTimeGroups, formatBotMessageGroupTime } from './packages/maker-shared/src/botTimeline.ts';
-      export { ambiguousBotGroupMentionLabels, findBotGroupMentionQuery, insertBotGroupMention, resolveBotGroupMentions, retainBotGroupTrackedMentions } from './packages/maker-shared/src/botGroupMentions.ts';
+      export { ambiguousBotGroupMentionLabels, botGroupMentionTone, findBotGroupMentionQuery, insertBotGroupMention, resolveBotGroupMentions, retainBotGroupTrackedMentions } from './packages/maker-shared/src/botGroupMentions.ts';
       export { botGroupQuoteFromMessage, buildBotGroupQuoteCard, readBotGroupQuoteCard } from './packages/maker-shared/src/botGroupQuote.ts';
       export { resolveHomeAvatarConnection, resolveHomeAvatarNoticeState } from './apps/mobile/src/session/homeAvatarConnection.ts';
       export { isBlockingConnectionIssue, isOptimisticConnectionError, resolveConnectionBannerVisibility, resolveConnectionBannerSyncActionVisibility, resolveHomeDeviceDisconnected } from './apps/mobile/src/components/connectionBannerVisibility.ts';
@@ -199,7 +201,7 @@ const bundle = await build({
         LEGACY_BOT_GROUP_ALL_BOTS_LABELS, splitMobileBotGroupMentionSegments } from './apps/mobile/src/session/botGroupMentions.ts';
       export { BOT_GROUP_ASSISTANT_AVATAR } from './packages/maker-shared/src/botGroupChat.ts';
       export { botGroupListMessage, botGroupListTaskTitle, botGroupActivityAt, chatGroupMemberName } from './packages/maker-shared/src/botGroupPresentation.ts';
-      export { botGroupMessageSummaryText, readBotGroupTaskCard, readBotGroupThreadShareCard } from './packages/maker-shared/src/botGroupChat.ts';
+      export { botGroupMessageSummaryText, readBotGroupTaskCard, readBotGroupThreadShareCard, computeBotGroupSlowmodeCooldownMs, normalizeBotGroupSlowmodeSeconds, canLockBotGroupTopic } from './packages/maker-shared/src/botGroupChat.ts';
       export { HomeDeviceSyncLimiter, readHomeSessionList } from './apps/mobile/src/session/homeDeviceSync.ts';
       export { HOME_LIST_FOCUS_REUSE_MAX_MS } from './apps/mobile/src/session/homeListFreshness.ts';
       export { PeerRecoveryScheduler } from './packages/device-link/src/peerRecoveryScheduler.ts';
@@ -210,6 +212,8 @@ const bundle = await build({
       export { mobileSessionBulkPatch } from './packages/maker-shared/src/sessionSelection.ts';
       export { resolveTeammateStatus } from './packages/maker-shared/src/teammateStatus.ts';
       export { isTeammateTask } from './apps/mobile/src/session/teammateTaskSource.ts';
+      export { readBotCollaborationMeta, readBotTaskResults, botTaskResultKey, placeBotTaskCardsAfterIntroduction } from './packages/maker-shared/src/botCollaboration.ts';
+      export { parseSessionDeepLinkUrl, isCindyDeepLinkUrl, parseProjectDeepLinkUrl, projectDisplayName, extractSessionLinkIds } from './apps/mobile/src/session/sessionLinks.ts';
       export { taskInboxSection, taskSnoozeUntil, isTeammateOwnInboxTask, liveTaskPriorityRank } from './packages/maker-shared/src/liveTaskPriority.ts';
       export { remoteSessionDisplayTitle, formatRemoteSessionSidebarTime, buildSessionScheduleIndex, automationGroupKey } from './packages/maker-shared/src/sessionList.ts';
       export { normalizeScheduleList, normalizeScheduleRuns } from './packages/maker-shared/src/scheduleModel.ts';
@@ -220,14 +224,14 @@ const bundle = await build({
       export { exportDeviceFile } from './packages/device-link/src/fileAccess.ts';
       export { readTokenSpeedSnapshot, receiveTokenSpeedSnapshot, emptyRateHistory, recordTokenSpeed, recordRunningTokenRate, RATE_SAMPLE_FRESH_MS } from './packages/maker-shared/src/runningTokenRateHistory.ts';
       export { getSessionListCollapseView } from './packages/maker-shared/src/sessionListCollapse.ts';
-      export { sessionTaskProjectIconDirectory } from './packages/maker-shared/src/worktreePaths.ts';
+      export { sessionTaskProjectIconDirectory, onDemandWorktreeRequest } from './packages/maker-shared/src/worktreePaths.ts';
       export { getSessionArchivedActivityAt, hasPendingSessionInterruption } from './packages/maker-shared/src/sessionActivity.ts';
       export { resolveLoginStage } from './apps/mobile/src/auth/loginSkinLayout.ts';
       export { buildLegacyAttachmentOssRef, parseAttachmentOssRef, isSharedTaskMediaKey } from './packages/device-link/src/attachmentOssRef.ts';
       export { DeviceLinkClient } from './packages/device-link/src/client.ts';
       export { permissionModeOrAsk } from './packages/maker-shared/src/permissionMode.ts';
       export { questionToolImageRefs } from './packages/maker-shared/src/payloadSummary.ts';
-      export { findAskQuestionContextTarget, buildAskUserFollowUpIndex, formatAsyncQuestionReplyDisplay, formatAsyncQuestionSupplement, isAnsweredAsyncQuestionClientId, isAsyncQuestionReplyClientId, asyncQuestionReplyDisplayText, normalizeAskQuestions, normalizeAskSkippedKeys, classifyAskUserCard, answerKey, askQuestionOptions, askAnswerError, encodeMultiSelectAnswer, selectionFromAnswer, buildPermissionReviewPresentation } from './packages/maker-shared/src/interaction.ts';
+      export { findAskQuestionContextTarget, buildAskUserFollowUpIndex, formatAsyncQuestionReplyDisplay, formatAsyncQuestionSupplement, isAnsweredAsyncQuestionClientId, isAsyncQuestionReplyClientId, asyncQuestionReplyDisplayText, normalizeAskQuestions, normalizeAskSkippedKeys, classifyAskUserCard, answerKey, askQuestionOptions, askAnswerError, encodeSingleSelectAnswer, encodeMultiSelectAnswer, selectionFromAnswer, buildPermissionReviewPresentation } from './packages/maker-shared/src/interaction.ts';
       export { readRemoteTextSnapshot, reconcileRemoteText, consumeRemoteSessionSync } from './packages/maker-shared/src/remoteTextStream.ts';
       export { isTurnContinuationBoundaryEvent } from './packages/maker-shared/src/turnContinuation.ts';
       export { providerMonogram, buildMobileModelSections, flattenProviderSections, isSelectedSourceDisconnected } from './apps/mobile/src/session/providerModelSections.ts';
@@ -251,17 +255,29 @@ const bundle = await build({
         CINDY_MARK_TRANSFORM, CINDY_MARK_PATH, CINDY_MARK_EARRING_PATH, CINDY_MARK_EARRING_COLOR } from './packages/model-providers/src/providerBranding.ts';
       export { OPENAI_PROVIDER_PATH, ANTHROPIC_PROVIDER_PATH, XD_SYMBOL_PATHS, XD_VIEW_BOX } from './apps/mobile/src/components/vendorIconPaths.ts';
       export { resolveProviderSvgColorScheme } from './apps/mobile/src/session/resolveProviderSvgColorScheme.ts';
-      export { PROTOCOL_VERSION, providerPickerListArgs, isScopedPeer, CONTROLLER_CAPABILITY_PLUGIN_ENGINE_SWITCH_INTENT_V1, CONTROLLER_CAPABILITY_SET_MODEL_EXPLICIT_PROVIDER_NULL_V1 } from './packages/device-link/src/protocol.ts';
+      export { PROTOCOL_VERSION, providerPickerListArgs, isScopedPeer,
+        CONTROLLER_CAPABILITY_MAKER_EVENT_BATCH_V1,
+        CONTROLLER_CAPABILITY_SESSION_TEXT_SNAPSHOT_V1,
+        CONTROLLER_CAPABILITY_EXACT_MESSAGE_NOT_FOUND_V1,
+        CONTROLLER_CAPABILITY_PLUGIN_ENGINE_SWITCH_INTENT_V1,
+        CONTROLLER_CAPABILITY_SET_MODEL_EXPLICIT_PROVIDER_NULL_V1,
+        CONTROLLER_CAPABILITY_PROVIDER_LOGO_KINDS_V2,
+        DEVICE_LINK_CAPABILITY_BACKGROUND_LINK_V1 } from './packages/device-link/src/protocol.ts';
+      export { CONTROLLER_CAPABILITY_SESSION_LIST_MESSAGES_V1 } from './packages/device-link/src/sessionMessageReuse.ts';
+      export { CONTROLLER_CAPABILITY_UNSENT_INPUTS_V1, projectionContainsInput, remoteInputRefusal } from './packages/device-link/src/inputDelivery.ts';
+      export { MAKER_EVENT_BATCH_CHANNEL } from './packages/device-link/src/topics.ts';
       export { readVoiceCallRecord } from './apps/desktop/src/shared/voiceConversation.ts';
       export { dbToMakerAgentKind, dbToMakerEngineKind } from './apps/desktop/src/shared/agentKindConversion.ts';
       export { BOT_AVATAR_MAX_BYTES, isManagedBotAvatarUrl } from './apps/desktop/src/shared/botAvatarValue.ts';
       export { sniffMediaMime } from './apps/desktop/src/main/cindy-media/sniffMediaMime.ts';
-      export { classifyChatPathLinkTarget, classifyInlineCodePathCandidate, findBareFilePathMatch, resolveChatAbsPath, toWorkdirRel } from './apps/mobile/src/session/chatPathCandidate.ts';
-      export { mobileMarkdownImageUrlForWorkdir, mobileMarkdownManagedImagePreviewUrl } from './apps/mobile/src/session/markdownImageSource.ts';
+      export { classifyChatPathLinkTarget, classifyInlineCodePathCandidate, findBareFilePathMatch, isAbsolutePathShape, isUncPathOutsideWorkdir, pathDisplayName, resolveChatAbsPath, toWorkdirRel } from './apps/mobile/src/session/chatPathCandidate.ts';
+      export { parseMobileMarkdown, parseMobileMarkdownIncremental, parseMobileMarkdownInlines, mobileMarkdownListMarkerText, mobileMarkdownTableToTsv, collectMobileMarkdownImages, mobileMarkdownImageTitle, mobileMarkdownInlineImageSize } from './apps/mobile/src/session/messageMarkdown.ts';
+      export { tokenizeCode } from './apps/mobile/src/session/codeHighlight.ts';
+      export { isMobileMarkdownImageDirectUrl, normalizeImageUrlScheme, mobileMarkdownImageUrlForWorkdir, mobileMarkdownManagedImagePreviewUrl } from './apps/mobile/src/session/markdownImageSource.ts';
       export { buildMessageContentLayout } from './apps/mobile/src/session/messageContentLayout.ts';
       export { richVisualStyle } from './packages/maker-shared/src/richAnswer.ts';
       export { getFileVisualKind } from './packages/maker-shared/src/filePresentation.ts';
-      export { isPayloadDesktopLocalMediaUrl } from './packages/maker-shared/src/payloadSummary.ts';
+      export { isPayloadDesktopLocalMediaUrl, extractPayloadToolResultMedia, extractPayloadToolResultFiles, managedToolMediaKind } from './packages/maker-shared/src/payloadSummary.ts';
       export { buildMobileVoiceDictionaryEntryViews, isFresherSameHostMobileVoiceDictionarySnapshot } from './apps/mobile/src/session/mobileVoiceDictionarySnapshot.ts';
       export { DEVICE_LINK_VOICE_DICTIONARY_GET_CHANNEL, DEVICE_LINK_MEDIA_FETCH_CHANNEL } from './packages/maker-shared/src/deviceLinkContract.ts';
       export { REMOTE_RESOURCE_PROTOCOL_VERSION, REMOTE_RESOURCE_INVOKE_CHANNEL, resolveRemoteText } from './packages/device-link/src/remoteResources.ts';
@@ -280,7 +296,7 @@ const bundle = await build({
     "const harmonyNow = () => systemDateTime.getUptime(systemDateTime.TimeType.ACTIVE); " +
     "const harmonyURL = harmonyUrl.URL; const harmonySearchParams = harmonyUrl.URLParams;" },
   define: { 'performance.now': 'harmonyNow', URL: 'harmonyURL', URLSearchParams: 'harmonySearchParams', '__DEV__': 'false' },
-  metafile: true, bundle: true, format: 'esm', target: 'es2021', minifyWhitespace: true, legalComments: 'none',
+  metafile: true, bundle: true, minify: true, legalComments: 'none', format: 'esm', target: 'es2021',
   nodePaths: [fileURLToPath(new URL('node_modules', import.meta.url))],
   outfile: 'apps/harmony/entry/src/main/ets/services/protocol.generated.js',
   plugins: [{
@@ -315,6 +331,14 @@ const bundle = await build({
       b.onResolve({filter:/^@\/debug\/mobileDebugLog$/}, ({importer})=>
         matchesImporter(importer, '/mobileVoiceDiagnostics.ts') ? {path:'voice-diagnostic',namespace:'harmony'}:undefined);
       b.onLoad({filter:/^voice-diagnostic$/,namespace:'harmony'},()=>({contents:'export function mobileDebugLog() {}'}));
+      b.onResolve({filter:/^i18next$/}, ({importer})=>
+        matchesImporter(importer, '/messageMarkdown.ts') ? {path:'markdown-i18n',namespace:'harmony'}:undefined);
+      b.onLoad({filter:/^markdown-i18n$/,namespace:'harmony'},()=>({contents:"export default { t: () => '图片' };"}));
+      b.onResolve({filter:/^@cindy\/maker-shared\/svg-to-rich-vector$/}, ({importer})=>
+        matchesImporter(importer, '/messageMarkdown.ts') ? {path:'svg-fence-lang',namespace:'harmony'}:undefined);
+      b.onLoad({filter:/^svg-fence-lang$/,namespace:'harmony'},()=>({contents:"export function isSvgFenceLanguage(language) { return language?.trim().toLowerCase() === 'svg'; }"}));
+      b.onResolve({filter:/^@cindy\/device-link$/}, ({importer})=>
+        matchesImporter(importer, '/sessionLinks.ts') ? {path:resolve(root,'packages/device-link/src/sharedTaskPeer.ts')}:undefined);
       b.onResolve({filter: /^@cindy\//}, ({path}) => {
         const [, name, ...subpath] = path.split('/');
         const dir = resolve(root, 'packages', name);
@@ -339,7 +363,8 @@ for (const pkg of inventory.packages) {
   if (!packages.has(pkg.name + '@' + pkg.version)) throw new Error('Regenerate Harmony SBOM for ' + pkg.name);
 }
 for (const [input, usage] of Object.entries(Object.values(bundle.metafile.outputs)[0].inputs)) {
-  if (!usage.bytesInOutput || !input.includes('node_modules/')) continue;
+  const normalizedInput = input.replace(/\\/g, '/');
+  if (!usage.bytesInOutput || !normalizedInput.includes('node_modules/')) continue;
   let dir = dirname(resolve(root, input));
   while (!existsSync(resolve(dir, 'package.json')) && dirname(dir) !== dir) dir = dirname(dir);
   const pkg = JSON.parse(readFileSync(resolve(dir, 'package.json'), 'utf8'));
@@ -355,6 +380,139 @@ const visualAssets = Object.fromEntries(source
   }));
 const drawio = readFileSync(resolve(root,'apps/desktop/src/renderer/vendor/drawio/viewer-static.min.js'),'utf8');
 const mermaid = visualAssets.MOBILE_MERMAID_JS || gunzipSync(readFileSync(resolve(root,'apps/mobile/assets/webview-runtimes/mermaid.cgz'))).toString('utf8');
+const mermaidStyleRuntime = `(function(){
+  var DB_CLASS='cindyDatabaseCard',DB_ICON_W=15,DB_ICON_RES=24,FC_PAD=10,RANK_SP=52;
+  function parseHex(c){var h=String(c||'').trim().replace(/^#/,'');if(h.length===3&&/^[0-9a-fA-F]{3}$/.test(h))return[parseInt(h[0]+h[0],16),parseInt(h[1]+h[1],16),parseInt(h[2]+h[2],16)];if(h.length===6&&/^[0-9a-fA-F]{6}$/.test(h))return[parseInt(h.slice(0,2),16),parseInt(h.slice(2,4),16),parseInt(h.slice(4,6),16)];return null;}
+  function mixHex(fg,bg,w){var a=parseHex(fg),b=parseHex(bg);if(!a||!b)return bg;w=Math.max(0,Math.min(1,w));var h=function(n){return Math.round(n).toString(16).padStart(2,'0');};return '#'+h(a[0]*w+b[0]*(1-w))+h(a[1]*w+b[1]*(1-w))+h(a[2]*w+b[2]*(1-w));}
+  function buildCss(dark){
+    var p=dark?{se:'#1E1E1E',bd:'#2E2E2E',tp:'#F3F2EE',ts:'#A8A59E',ac:'#60A5FA'}:{se:'#FFFFFC',bd:'#E7E5E0',tp:'#1A1918',ts:'#6F6D68',ac:'#2563EB'};
+    var nf=mixHex(p.tp,p.se,.04),ns=mixHex(p.tp,p.se,.24),df=mixHex(p.ac,p.se,.08),ds=mixHex(p.ac,p.se,.5),lc=mixHex(p.tp,p.se,.52),dbf=mixHex(p.ac,p.se,.04),dbs=mixHex(p.ac,p.se,.3),dbi=mixHex(p.ac,p.tp,.8);
+    var fc='.node .label-container{fill:'+nf+';stroke:'+ns+';}.node rect.basic.label-container:not([rx]),.cluster rect{rx:14px;ry:14px;}.node .nodeLabel p{text-align:center;}.node .label>:has(>div){overflow:visible;}.node .label-container.decision{fill:'+df+';stroke:'+ds+';stroke-linejoin:round;}.cluster rect{fill:'+p.se+';stroke:'+p.bd+';}.node .label,.cluster-label,.flowchartTitleText{font-weight:500;}.label text,.label span,.cluster-label span,.cluster-label text,.flowchartTitleText{color:'+p.tp+';fill:'+p.tp+';}.flowchart-link,.marker{stroke:'+lc+';}.flowchart-link{stroke-linejoin:round;stroke-linecap:round;}.flowchart-link.edge-thickness-normal{stroke-width:1.5px;}.marker{fill:'+lc+';}.marker[id$="-pointEnd"] .arrowMarkerPath,.marker[id$="-pointStart"] .arrowMarkerPath{stroke:none;}.edgeLabel,.edgeLabel p,.labelBkg{background-color:transparent;}.edgeLabel .labelBkg:has(.edgeLabel:not(:empty)){padding:3px 8px;border-radius:12px;background-color:'+p.se+';font-size:13px;font-weight:500;}.edgeLabel rect{opacity:1;fill:'+p.se+';}.edgeLabel span,.edgeLabel text{fill:'+p.ts+';color:'+p.ts+';}';
+    var db='.node.'+DB_CLASS+' .label>*>div{box-sizing:border-box;padding-left:24px;}.node rect.label-container.database{fill:'+dbf+';stroke:'+dbs+';}.node .database-icon path{fill:none;stroke:'+dbi+';stroke-width:1.6px;stroke-linejoin:round;}';
+    return {fc:fc,db:db};
+  }
+  function shouldStyle(parsed){
+    if(!parsed||!parsed.diagramType)return false;
+    var c=parsed.config||{};
+    return (parsed.diagramType==='flowchart-v2'||parsed.diagramType==='flowchart'||parsed.diagramType==='flowchart-elk')&&!c.theme&&!c.themeVariables&&!c.themeCSS&&!c.look;
+  }
+  async function dbLayout(src){
+    if((!src.includes('[(')&&!src.includes('@{'))||src.includes(DB_CLASS))return src;
+    var d=await mermaid.mermaidAPI.getDiagramFromText(src);
+    var vs=d&&d.db&&d.db.getVertices?d.db.getVertices():null;
+    if(!vs)return src;
+    var types={cylinder:1,cyl:1,db:1,database:1},re=/^[\\p{L}\\p{N}\\p{M}_.-]+$/u,ids=[];
+    vs.forEach(function(v){if(v&&v.type&&types[v.type]&&!v.icon&&!v.img&&typeof v.id==='string'&&re.test(v.id))ids.push(v.id);});
+    if(!ids.length)return src;
+    var lines=[src];for(var i=0;i<ids.length;i++)lines.push(ids[i]+'@{ shape: rect }');
+    lines.push('class '+ids.join(',')+' '+DB_CLASS);
+    var out=lines.join('\\n');
+    return out.length<=50000?out:src;
+  }
+  function roundRects(f){var rs=f.querySelectorAll('.node rect.basic.label-container:not([rx]),.cluster rect:not([rx])');for(var i=0;i<rs.length;i++){rs[i].setAttribute('rx','14');rs[i].setAttribute('ry','14');}}
+  function bboxHost(){
+    if(document&&document.createElementNS){var t=document.createElementNS('http://www.w3.org/2000/svg','text');var p=t?Object.getPrototypeOf(t):null;if(p&&typeof p.getBBox==='function')return p;}
+    if(typeof SVGElement!=='undefined'&&SVGElement.prototype&&typeof SVGElement.prototype.getBBox==='function')return SVGElement.prototype;
+    return null;
+  }
+  async function renderDb(id,layout,reserve){
+    if(!reserve)return{rendered:await mermaid.render(id,layout),dbMetrics:null};
+    var metrics={},host=bboxHost(),orig=host?host.getBBox:null,had=host?Object.prototype.hasOwnProperty.call(host,'getBBox'):false,desc=had?Object.getOwnPropertyDescriptor(host,'getBBox'):null;
+    if(host&&orig){
+      host.getBBox=function(){
+        var box=orig.call(this);
+        var tag=this&&this.tagName?String(this.tagName).toLowerCase():'';
+        if(tag==='text'&&this.closest){
+          var dn=this.closest('.node.'+DB_CLASS);
+          if(dn&&this.closest('.label')){
+            if(dn.id&&box&&Number.isFinite(box.x)&&Number.isFinite(box.width))metrics[dn.id]={x:box.x,width:box.width};
+            if(box&&Number.isFinite(box.width)){var rw=box.width+DB_ICON_RES;return typeof DOMRect==='function'?new DOMRect(box.x,box.y,rw,box.height):{x:box.x,y:box.y,width:rw,height:box.height};}
+          }
+        }
+        return box;
+      };
+    }
+    try{return{rendered:await mermaid.render(id,layout),dbMetrics:metrics};}
+    finally{if(host&&orig){if(had&&desc)Object.defineProperty(host,'getBBox',desc);else delete host.getBBox;}}
+  }
+  function addDbIcons(f,metrics,padX){
+    var rs=f.querySelectorAll('.node.'+DB_CLASS+' rect.label-container'),fp=Number.isFinite(padX)&&padX>0?padX:FC_PAD*2;
+    for(var i=0;i<rs.length;i++){
+      var r=rs[i];r.classList.add('database');
+      var node=r.closest?r.closest('.node'):null,ic=document.createElementNS('http://www.w3.org/2000/svg','g');
+      ic.setAttribute('class','database-icon');ic.setAttribute('aria-hidden','true');
+      var fo=node?node.querySelector('.label foreignObject'):null;
+      if(fo){ic.setAttribute('transform','translate('+(-(Number(fo.getAttribute('width'))||0)/2)+', -10)');}
+      else{
+        var rx=Number(r.getAttribute('x'))||0,lg=node?node.querySelector('.label'):null,et=lg?(lg.getAttribute('transform')||''):'';
+        var m=et.match(/translate\\(\\s*([+-]?[\\d.]+)(?:[\\s,]+([+-]?[\\d.]+))?\\s*\\)/),tx=m?(Number(m[1])||0):0,ty=m&&m[2]!==undefined?Number(m[2]):0;
+        var mt=metrics&&node&&node.id?metrics[node.id]:null,ix,sx;
+        if(mt&&Number.isFinite(mt.width)&&Number.isFinite(mt.x)){if(mt.width>0){ix=-(mt.width+DB_ICON_RES)/2;sx=(ix+DB_ICON_RES)-(tx+mt.x);}else{ix=-DB_ICON_W/2;sx=0;}}
+        else{ix=rx+fp;sx=DB_ICON_RES/2;}
+        if(lg&&sx!==0){if(m)lg.setAttribute('transform',et.replace(m[0],'translate('+(tx+sx)+', '+ty+')'));else lg.setAttribute('transform',('translate('+sx+', 0) '+et).trim());}
+        ic.setAttribute('transform','translate('+ix+', -10)');
+      }
+      var pt=document.createElementNS('http://www.w3.org/2000/svg','path');
+      pt.setAttribute('d','M0 4.25a7.5 2.5 0 1 0 15 0a7.5 2.5 0 1 0 -15 0v11.5a7.5 2.5 0 0 0 15 0V4.25M0 10a7.5 2.5 0 0 0 15 0');
+      ic.appendChild(pt);if(r.parentNode)r.parentNode.insertBefore(ic,r.nextSibling);
+    }
+  }
+  function styleDecisions(f){
+    var ps=f.querySelectorAll('.node polygon.label-container');
+    for(var i=0;i<ps.length;i++){
+      var pg=ps[i],raw=pg.getAttribute('points'),pts=[];
+      if(pg.points&&pg.points.length===4){for(var j=0;j<4;j++)pts.push({x:pg.points[j].x,y:pg.points[j].y});}
+      else if(raw){var tk=raw.trim().split(/\\s+/);for(var k=0;k<tk.length;k++){var pr=tk[k].split(',');if(pr.length===2)pts.push({x:Number(pr[0]),y:Number(pr[1])});}}
+      if(pts.length!==4)continue;
+      var bt=pts[0],rg=pts[1],tp=pts[2],lf=pts[3],rad=bt.x;
+      if(!(rad>0)||bt.y!==0||rg.x!==2*rad||rg.y!==-rad||tp.x!==rad||tp.y!==-2*rad||lf.x!==0||lf.y!==-rad)continue;
+      pg.classList.add('decision');
+      if(!pg.matches||!pg.matches('.node.default > polygon:not([style])'))continue;
+      var rr=Math.min(14,rad*0.32),side=(rad-rr)*Math.SQRT2+2*rr,rect=document.createElementNS('http://www.w3.org/2000/svg','rect');
+      rect.setAttribute('class',pg.getAttribute('class')||'');rect.setAttribute('rx',String(rr));rect.setAttribute('ry',String(rr));
+      rect.setAttribute('x',String(-side/2));rect.setAttribute('y',String(-side/2));rect.setAttribute('width',String(side));rect.setAttribute('height',String(side));
+      rect.setAttribute('transform',((pg.getAttribute('transform')||'')+' translate('+rad+' '+(-rad)+') rotate(45)').trim());
+      if(pg.parentNode)pg.parentNode.replaceChild(rect,pg);
+    }
+  }
+  function smoothLinks(f){
+    if(f.querySelector('.cluster,.node .label-container:not(rect.basic)'))return;
+    var ls=f.querySelectorAll('.edgeLabels .label[data-id]'),lm={};
+    for(var i=0;i<ls.length;i++){if(ls[i].textContent&&ls[i].textContent.trim())lm[ls[i].getAttribute('data-id')]=1;}
+    var es=f.querySelectorAll('.edgePaths > path.flowchart-link[data-points][marker-end]:not([marker-start])');
+    for(var j=0;j<es.length;j++){
+      var e=es[j],eid=e.getAttribute('data-id'),me=e.getAttribute('marker-end')||'';
+      if((eid&&lm[eid])||!me.endsWith('pointEnd)'))continue;
+      var pts=null;try{var p=JSON.parse(atob(e.getAttribute('data-points')||''));if(Array.isArray(p)&&p.length===3&&p.every(function(q){return q&&Number.isFinite(q.x)&&Number.isFinite(q.y);}))pts=p;}catch(_){}
+      if(!pts)continue;
+      var s=pts[0],m=pts[1],en=pts[2];
+      if(en.y-s.y!==RANK_SP||s.x===en.x||(m.x-s.x)*(en.x-m.x)<0)continue;
+      var y=en.y-5;
+      if(Math.abs(en.x-s.x)<=6){e.setAttribute('d','M'+m.x+','+s.y+'V'+y);continue;}
+      var b=(y-s.y)*0.57;
+      e.setAttribute('d','M'+s.x+','+s.y+'C'+s.x+','+(s.y+b)+' '+en.x+','+(y-b)+' '+en.x+','+y);
+    }
+  }
+  window.__renderStyledMermaid=async function(id,src,dark){
+    var css=buildCss(dark),base={startOnLoad:false,suppressErrorRendering:true,securityLevel:'strict',theme:dark?'dark':'default',fontFamily:'inherit',htmlLabels:false,maxTextSize:50000,flowchart:{useMaxWidth:false,htmlLabels:false},sequence:{useMaxWidth:false},class:{useMaxWidth:false},state:{useMaxWidth:false},er:{useMaxWidth:false},gantt:{useMaxWidth:false,useWidth:760},journey:{useMaxWidth:false},pie:{useMaxWidth:false}};
+    mermaid.initialize(base);
+    var parsed=await mermaid.parse(src),styled=shouldStyle(parsed),layout=src;
+    if(styled){
+      try{layout=await dbLayout(src);}catch(_){layout=src;}
+      var horiz=/^\\s*(?:graph|flowchart(?:-elk)?)\\s+(?:LR|RL)\\b/im.test(src);
+      mermaid.initialize(Object.assign({},base,{themeCSS:layout===src?css.fc:css.fc+css.db,themeVariables:{fontSize:'15px'},flowchart:{useMaxWidth:false,htmlLabels:false,curve:horiz?'monotoneX':'monotoneY',wrappingWidth:240,padding:FC_PAD,nodeSpacing:40,rankSpacing:RANK_SP}}));
+    }
+    var hasDb=layout!==src,res;
+    try{res=await renderDb(id,layout,hasDb);}catch(err){if(!hasDb)throw err;layout=src;hasDb=false;res=await renderDb(id,src,false);}
+    if(!styled)return res.rendered.svg;
+    var cfg=(parsed&&parsed.config)||{},fc=cfg.flowchart||{},isH=/^\\s*(?:graph|flowchart(?:-elk)?)\\s+(?:LR|RL)\\b/im.test(src);
+    var sm=!isH&&!fc.curve&&fc.padding==null&&!/\\blinkStyle\\b|\\bcurve\\s*:/i.test(src);
+    var pad=Number.isFinite(Number(fc.padding))&&Number(fc.padding)>0?Number(fc.padding):FC_PAD;
+    var tpl=document.createElement('template');tpl.innerHTML=res.rendered.svg;
+    roundRects(tpl.content);if(hasDb)addDbIcons(tpl.content,res.dbMetrics,pad*2);if(sm)smoothLinks(tpl.content);styleDecisions(tpl.content);
+    return tpl.innerHTML;
+  };
+})();`;
 for (const kind of ['math','diagram','drawio']) {
   const math = kind === 'math';
   const library = kind==='drawio' ? drawio : math ? visualAssets.MOBILE_KATEX_JS : mermaid;
@@ -363,12 +521,15 @@ for (const kind of ['math','diagram','drawio']) {
     ? "root.textContent='';const el=document.createElement('div');root.appendChild(el);el.setAttribute('data-mxgraph',JSON.stringify({xml:text,nav:true,resize:true,toolbar:'zoom layers pages','dark-mode':dark?'1':'0','check-visible-state':false}));GraphViewer.createViewerForElement(el);"
     : math
     ? "window.katex.render(text,root,{displayMode:true,throwOnError:false,trust:false,strict:'warn'});"
-    : "mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:dark?'dark':'default',flowchart:{htmlLabels:false},maxTextSize:50000}); const out=await mermaid.render('diagram'+revision,text); if(seq===revision) root.innerHTML=out.svg;";
+    : "const svg=await window.__renderStyledMermaid('diagram'+revision,text,!!dark); if(seq===revision) root.innerHTML=svg;";
   const html = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data:; font-src data:">' +
     '<style>html,body{margin:0;background:transparent;font:15px sans-serif}#root{overflow:auto;overflow-wrap:anywhere}svg{max-width:100%;height:auto}pre{white-space:pre-wrap}' +
     (math ? visualAssets.MOBILE_KATEX_CSS : '') + '</style><div id="root"></div><script>' + (kind==='drawio'?'var mxLoadResources=false;var mxLoadStylesheets=false;':'') + library.replace(/<\/script/gi,'<\\/script') +
-    '</script><script>let seq=0;window.paint=async function(text,ink,dark){const revision=++seq;const root=document.getElementById("root");root.textContent=text;root.style.color=ink;try{' +
+    '</script>' + (kind==='diagram' ? '<script>' + mermaidStyleRuntime + '</script>' : '') +
+    '<script>let seq=0;window.paint=async function(text,ink,dark){const revision=++seq;const root=document.getElementById("root");root.textContent=text;root.style.color=ink;try{' +
     render + '}catch{if(seq===revision)root.textContent=text;}};</script>';
-  writeFileSync(resolve(rawDir,'answer-'+kind+'.generated.html'),html);
+  const legacyPath = resolve(rawDir, 'answer-' + kind + '.generated.html');
+  rmSync(legacyPath, { force: true });
+  writeFileSync(resolve(rawDir, 'answer-' + kind + '.generated.html.gz'), gzipSync(Buffer.from(html, 'utf8'), { level: 9 }));
 }

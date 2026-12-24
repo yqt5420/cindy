@@ -1,4 +1,4 @@
-import { getFileVisualKind, isPayloadDesktopLocalMediaUrl, parseAttachmentOssRef, resolveChatAbsPath, toWorkdirRel } from './protocol.generated';
+import { getFileVisualKind, isAbsolutePathShape, isPayloadDesktopLocalMediaUrl, isUncPathOutsideWorkdir, parseAttachmentOssRef, resolveChatAbsPath, toWorkdirRel } from './protocol.generated';
 
 export function fileVisual(file) {
   return getFileVisualKind({ name: file.name, mimeType: file.mimeType });
@@ -10,20 +10,23 @@ export function prefersInline(file) {
 
 export function historyFileReference(source, task, origin) {
   if (!source || typeof source !== 'string' || !task || /[\u0000-\u001f]/.test(source) ||
-      /^[a-z][a-z0-9+.-]*:/i.test(source) && !/^[a-z]:[\\/]/i.test(source)) return undefined;
+      /^[a-z][a-z0-9+.-]*:/i.test(source) && !/^[a-z]:[\\/]/i.test(source) && !/^file:\/\//i.test(source)) return undefined;
   const normalized = source.replace(/\\/g, '/');
   const cached = /(?:^|\/)cc-agent\/images\/([^/]+)\/([^/]+)$/.exec(normalized);
   if (cached) {
     if (cached[1] !== task || !/^[a-z0-9_-]+$/i.test(task) || cached[2] === '.' || cached[2] === '..') return undefined;
     return 'xdt-image://' + task + '/' + encodeURIComponent(cached[2]);
   }
-  if (!origin?.workdir) return undefined;
-  const abs = resolveChatAbsPath(source, origin.workdir);
-  const rel = toWorkdirRel(origin.workdir, abs);
-  if (!rel) return undefined;
-  const root = encodeURIComponent(origin.workdir);
-  const url = 'xdt-file://open?path=' + encodeURIComponent(abs) + '&baseDir=' + root;
-  return origin.ssh ? url + '&sessionId=' + encodeURIComponent(task) + '&remoteHostId=' + encodeURIComponent(origin.ssh) + '&workdir=' + root : url;
+  const workdir = origin?.workdir || '';
+  const explicitAbs = isAbsolutePathShape(source) || /^file:\/\//i.test(source);
+  if (!workdir && !explicitAbs) return undefined;
+  const abs = resolveChatAbsPath(source, workdir);
+  if (!abs || !isAbsolutePathShape(abs)) return undefined;
+  const rel = workdir ? toWorkdirRel(workdir, abs) : null;
+  if (!rel && (!explicitAbs || abs.split(/[\\/]/).includes('..') || (workdir && isUncPathOutsideWorkdir(workdir, abs)) || abs.startsWith('\\\\'))) return undefined;
+  const root = workdir ? encodeURIComponent(workdir) : '';
+  const url = 'xdt-file://open?path=' + encodeURIComponent(abs) + (rel && root ? '&baseDir=' + root : '');
+  return origin?.ssh && root ? url + '&sessionId=' + encodeURIComponent(task) + '&remoteHostId=' + encodeURIComponent(origin.ssh) + '&workdir=' + root : url;
 }
 
 export function messageAttachments(row, room = false) {

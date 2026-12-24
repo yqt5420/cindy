@@ -28,11 +28,21 @@ export async function hostCompanions(call, host, locale) {
     const title = text(display.title, locale);
     const avatar = display.avatar;
     const target = links?.find(link => link.rel === 'conversation')?.target;
+    const lastReplyAt = Number.isFinite(Number(display.lastReplyAt)) ? Number(display.lastReplyAt) : 0;
+    const lastReadAt = typeof display.lastReadAt === 'number' && Number.isFinite(display.lastReadAt) && display.lastReadAt >= 0 ? display.lastReadAt : undefined;
+    const supportsPin = typeof display.pinned === 'boolean';
+    const pinned = display.pinned === true;
+    const pinnedAt = pinned && typeof display.pinnedAt === 'number' && Number.isFinite(display.pinnedAt) && display.pinnedAt > 0 ? display.pinnedAt : 0;
     return [{ key: rowKey(host, ref.id), host, id: ref.id, title, revision, sessionId: target?.kind === 'session' ? target.sessionId : undefined,
       avatar: avatar?.kind === 'emoji' ? avatar.value : avatar?.fallbackText || Array.from(title)[0] || 'C',
       usesGlyph: avatar?.kind === 'emoji', avatarImage: avatar?.kind === 'media' && isManagedBotAvatarUrl(avatar.value) ? avatar.value : undefined,
       phase: display.teammateActivity?.phase,
-      unreadHint: Number.isFinite(display.lastReadAt) && Number(display.timestamp) > display.lastReadAt,
+      lastReplyAt,
+      ...(lastReadAt !== undefined ? { lastReadAt } : {}),
+      supportsPin,
+      pinned,
+      pinnedAt,
+      unreadHint: false,
       preset: portraitFields(title, avatar?.value).preset, preview: singleLinePreview(text(display.preview, locale)), subtitle: singleLinePreview(text(display.subtitle, locale)), updated: Number(display.timestamp) || 0 }];
   });
 }
@@ -49,12 +59,25 @@ export async function resolveCompanion(call, id, locale) {
 }
 
 export class Companions {
-  constructor(app) { this.app = app; this.actions = new RoomActions(this); this.actors = []; this.visibleBuddies = new Set(); this.direct = new Map(); this.openedDirectRooms = new Map(); this.hosted = new Map(); this.groups = new ServerGroups(); this.avatars = new CompanionAvatars(app); }
+  constructor(app) {
+    this.app = app; this.actions = new RoomActions(this); this.actors = []; this.visibleBuddies = new Set();
+    this.direct = new Map(); this.openedDirectRooms = new Map(); this.hosted = new Map(); this.groups = new ServerGroups(); this.avatars = new CompanionAvatars(app);
+    this.readAt = new Map(); this.reportedRead = new Map(); this.seenGroupErrors = new Map();
+    this.pendingReadAcks = new Map();
+    this.readStateOwner = ''; this.readStateLoaded = !app.cache;
+    this.readStateLoading = null; this.savedReadState = '';
+    this.localPins = { groups: {}, bots: {} };
+    this.optimisticPins = new Map();
+    this.inFlightPins = new Set();
+    this.pinStateOwner = ''; this.pinStateLoaded = !app.cache;
+    this.pinStateLoading = null; this.savedPinState = '';
+    this.ackedDoneSessions = new Map();
+  }
   forgetHost(host) {
     if (this.hosted.delete(host)) this.publish();
   }
   syncHostedPeers() {
-    const allowed = new Set((this.app.state.devices || []).map(device => device.id));
+    const allowed = new Set((this.app.state?.devices || []).map(device => device.id));
     for (const host of [...this.hosted.keys()]) {
       if (!allowed.has(host)) this.hosted.delete(host);
     }
@@ -65,15 +88,292 @@ export class Companions {
         bots: peer.bots?.rows || previous?.bots || [],
         groups: peer.groups?.rows || previous?.groups || [],
         callReads: peer.callReads || previous?.callReads,
+        signals: peer.signals || previous?.signals,
         canCreateBuddy: peer.opened ? !!peer.canCreateBuddy : !!previous?.canCreateBuddy,
         canCreateGroup: peer.opened ? !!peer.canCreateGroup : !!previous?.canCreateGroup,
       });
     }
     return [...this.hosted.values()];
   }
+  ensureReadStateLoaded() {
+    const owner = this.app.session?.id || '';
+    if (!owner || !this.app.cache) { this.readStateLoaded = true; return; }
+    if (this.readStateOwner === owner && (this.readStateLoaded || this.readStateLoading)) return;
+    this.readStateOwner = owner;
+    this.readStateLoaded = false;
+    this.readAt.clear();
+    this.reportedRead.clear();
+    this.savedReadState = '';
+    const key = [owner, '', '', 'companion-read'];
+    const pending = Promise.resolve(this.app.cache.read(key)).then(stored => {
+      if (this.app.companions !== this || this.readStateOwner !== owner) return;
+      if (stored && typeof stored === 'object') {
+        for (const [entryKey, value] of Object.entries(stored)) {
+          if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+            this.readAt.set(entryKey, Math.max(this.readAt.get(entryKey) ?? 0, value));
+          }
+        }
+        this.savedReadState = JSON.stringify(Object.fromEntries(this.readAt));
+      }
+      this.readStateLoaded = true;
+      this.readStateLoading = null;
+      this.publish();
+    }).catch(() => {
+      if (this.app.companions !== this || this.readStateOwner !== owner) return;
+      this.readStateLoaded = true;
+      this.readStateLoading = null;
+      this.publish();
+    });
+    this.readStateLoading = pending;
+  }
+  saveReadState() {
+    const owner = this.app.session?.id || '';
+    if (!owner || !this.app.cache || !this.readStateLoaded || this.readStateOwner !== owner) return;
+    const entries = [...this.readAt.entries()].slice(-512);
+    const payload = Object.fromEntries(entries);
+    const signature = JSON.stringify(payload);
+    if (signature === this.savedReadState) return;
+    this.savedReadState = signature;
+    Promise.resolve(this.app.cache.write([owner, '', '', 'companion-read'], payload)).catch(() => {
+      if (this.savedReadState === signature) this.savedReadState = '';
+    });
+  }
+  normalizePinBucket(bucket) {
+    const out = {};
+    if (!bucket || typeof bucket !== 'object' || Array.isArray(bucket)) return out;
+    const valid = Object.entries(bucket)
+      .filter(([k, v]) => typeof k === 'string' && k && k.length <= 512 && typeof v === 'number' && Number.isFinite(v) && v > 0)
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 500);
+    for (const [k, v] of valid) out[k] = v;
+    return out;
+  }
+  ensurePinStateLoaded() {
+    const owner = this.app.session?.id || '';
+    if (!owner || !this.app.cache) { this.pinStateLoaded = true; return; }
+    if (this.pinStateOwner === owner && (this.pinStateLoaded || this.pinStateLoading)) return;
+    this.pinStateOwner = owner;
+    this.pinStateLoaded = false;
+    this.localPins = { groups: {}, bots: {} };
+    this.optimisticPins.clear();
+    this.inFlightPins.clear();
+    this.savedPinState = '';
+    const key = [owner, '', '', 'companion-pins'];
+    const pending = Promise.resolve(this.app.cache.read(key)).then(stored => {
+      if (this.app.companions !== this || this.pinStateOwner !== owner) return;
+      if (stored && typeof stored === 'object') {
+        const groups = this.normalizePinBucket(stored.groups);
+        const bots = this.normalizePinBucket(stored.bots);
+        this.localPins = {
+          groups: { ...groups, ...this.localPins.groups },
+          bots: { ...bots, ...this.localPins.bots },
+        };
+        this.savedPinState = JSON.stringify(this.localPins);
+      }
+      this.pinStateLoaded = true;
+      this.pinStateLoading = null;
+      this.publish();
+    }).catch(() => {
+      if (this.app.companions !== this || this.pinStateOwner !== owner) return;
+      this.pinStateLoaded = true;
+      this.pinStateLoading = null;
+      this.publish();
+    });
+    this.pinStateLoading = pending;
+  }
+  savePinState() {
+    const owner = this.app.session?.id || '';
+    if (!owner || !this.app.cache || !this.pinStateLoaded || this.pinStateOwner !== owner) return;
+    const payload = {
+      groups: this.normalizePinBucket(this.localPins.groups),
+      bots: this.normalizePinBucket(this.localPins.bots),
+    };
+    const signature = JSON.stringify(payload);
+    if (signature === this.savedPinState) return;
+    this.savedPinState = signature;
+    Promise.resolve(this.app.cache.write([owner, '', '', 'companion-pins'], payload)).catch(() => {
+      if (this.savedPinState === signature) this.savedPinState = '';
+    });
+  }
+  pinStateOf(row) {
+    if (!row) return { pinned: false, pinnedAt: 0 };
+    if (row.group) {
+      const pinnedAt = this.localPins.groups[row.id] || 0;
+      return { pinned: pinnedAt > 0, pinnedAt };
+    }
+    const optimistic = this.optimisticPins.get(row.key);
+    if (optimistic) return { pinned: optimistic.pinned, pinnedAt: optimistic.pinnedAt };
+    if (row.supportsPin) return { pinned: !!row.pinned, pinnedAt: row.pinned ? (row.pinnedAt || 0) : 0 };
+    const pinnedAt = this.localPins.bots[row.key] || 0;
+    return { pinned: pinnedAt > 0, pinnedAt };
+  }
+  canTogglePin(row) {
+    if (!row) return false;
+    if (row.group) return !!this.app.session?.id;
+    if (row.supportsPin) return !!(row.host && this.app.available(row.host));
+    return !!this.app.session?.id;
+  }
+  unpinGroup(groupId) {
+    if (!groupId || !(groupId in this.localPins.groups)) return;
+    delete this.localPins.groups[groupId];
+    this.savePinState();
+    this.publish();
+  }
+  reconcileOptimisticPins(botRowsByKey) {
+    for (const [key, expected] of [...this.optimisticPins.entries()]) {
+      const row = botRowsByKey.get(key);
+      const settled = !this.inFlightPins.has(key);
+      if (!row || (settled && row.supportsPin && (!!row.pinned === expected.pinned || (expected.confirmed && row.revision !== expected.baseRevision)))) {
+        this.optimisticPins.delete(key);
+      }
+    }
+  }
+  async togglePin(key) {
+    this.ensurePinStateLoaded();
+    const owner = this.app.session?.id || '';
+    if (!owner || !key || this.inFlightPins.has(key)) return false;
+    const currentRows = this.rows();
+    const row = currentRows.find(item => item.key === key);
+    if (!row || !this.canTogglePin(row)) return false;
+    const currentPin = this.pinStateOf(row);
+    const nextPinned = !currentPin.pinned;
+    let maxPinnedAt = 0;
+    for (const v of Object.values(this.localPins.groups)) if (v > maxPinnedAt) maxPinnedAt = v;
+    for (const v of Object.values(this.localPins.bots)) if (v > maxPinnedAt) maxPinnedAt = v;
+    for (const item of currentRows) if ((item.pinnedAt || 0) > maxPinnedAt) maxPinnedAt = item.pinnedAt || 0;
+    const nextPinnedAt = nextPinned ? Math.max(Date.now(), maxPinnedAt + 1) : 0;
+
+    if (row.group) {
+      if (nextPinned) this.localPins.groups[row.id] = nextPinnedAt;
+      else delete this.localPins.groups[row.id];
+      this.savePinState();
+      this.publish();
+      return true;
+    }
+    if (!row.supportsPin) {
+      if (nextPinned) this.localPins.bots[row.key] = nextPinnedAt;
+      else delete this.localPins.bots[row.key];
+      this.savePinState();
+      this.publish();
+      return true;
+    }
+    if (!row.host || !this.app.available(row.host)) {
+      throw new Error('电脑已离线，无法置顶伙伴');
+    }
+    this.inFlightPins.add(key);
+    const previousOptimistic = this.optimisticPins.get(key);
+    this.optimisticPins.set(key, { pinned: nextPinned, pinnedAt: nextPinnedAt, baseRevision: row.revision, confirmed: false });
+    this.publish();
+    let succeeded = false;
+    try {
+      await this.app.home.ensureLink(row.host);
+      const peer = this.app.home.peers.get(row.host);
+      const invoke = peer?.call || ((ch, args) => this.app.requestHost(this.app.client, row.host, ch, args, () => {
+        if (this.app.session?.id !== owner) throw new Error('账号已切换');
+      }));
+      const result = await invoke('maker:remote-resources:invoke', [{
+        client: descriptor(this.app.locale),
+        collectionId: collection,
+        actionId: 'pin',
+        resourceRef: { collectionId: collection, kind: 'bot', id: row.id },
+        input: { pinned: nextPinned },
+      }]);
+      if (this.app.session?.id !== owner) return false;
+      succeeded = true;
+      const serverPinnedAt = typeof result?.pinnedAt === 'number' && Number.isFinite(result.pinnedAt) && result.pinnedAt > 0
+        ? result.pinnedAt : nextPinnedAt;
+      this.optimisticPins.set(key, { pinned: nextPinned, pinnedAt: nextPinned ? serverPinnedAt : 0, baseRevision: row.revision, confirmed: true });
+      this.publish();
+      return true;
+    } catch (error) {
+      if (this.app.session?.id === owner) {
+        if (previousOptimistic) this.optimisticPins.set(key, previousOptimistic);
+        else this.optimisticPins.delete(key);
+        this.publish();
+      }
+      throw error;
+    } finally {
+      this.inFlightPins.delete(key);
+      if (succeeded && this.app.session?.id === owner) {
+        const peer = this.app.home?.peers?.get(row.host);
+        if (peer?.bots) this.app.home.refreshCollectionSoon(peer, peer.bots);
+      }
+    }
+  }
+  acknowledgeCompanionTaskDone(host, botId, taskTokens) {
+    if (!host || !botId) return;
+    const key = rowKey(host, botId);
+    const set = this.ackedDoneSessions.get(key) || new Set();
+    let changed = false;
+    for (const token of taskTokens || []) {
+      if (token && !set.has(token)) {
+        set.add(token);
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.ackedDoneSessions.set(key, set);
+      this.publish();
+    }
+  }
+  isCompanionTaskDoneAcked(host, botId, token) {
+    if (!host || !botId || !token) return false;
+    return !!this.ackedDoneSessions.get(rowKey(host, botId))?.has(token);
+  }
+  resolveHostUnread(row) {
+    if (!this.readStateLoaded) return false;
+    const replyAt = Number.isFinite(row.lastReplyAt) && row.lastReplyAt > 0 ? row.lastReplyAt : 0;
+    const hostRead = typeof row.lastReadAt === 'number' && Number.isFinite(row.lastReadAt) && row.lastReadAt >= 0 ? row.lastReadAt : undefined;
+    let localRead = this.readAt.get(row.key);
+    let changed = false;
+    if (localRead === undefined) {
+      localRead = hostRead !== undefined && hostRead > 0 ? hostRead : replyAt;
+      this.readAt.set(row.key, localRead);
+      changed = true;
+    }
+    if (hostRead !== undefined && hostRead > localRead) {
+      localRead = hostRead;
+      this.readAt.set(row.key, localRead);
+      changed = true;
+    }
+    if (changed) this.saveReadState();
+    return replyAt > 0 && replyAt > localRead;
+  }
+  markCompanionRead(host, botId, at) {
+    if (!host || !botId || !Number.isFinite(at) || at <= 0) return;
+    const key = rowKey(host, botId);
+    const prev = this.readAt.get(key) ?? 0;
+    const nextAt = Math.max(prev, Math.floor(at));
+    if (nextAt > prev || !this.readAt.has(key)) {
+      this.readAt.set(key, nextAt);
+      this.saveReadState();
+      this.publish();
+    }
+    const peer = this.app.home?.peers?.get(host);
+    const bot = peer?.bots?.rows?.find(item => item.id === botId);
+    const hostRead = typeof bot?.lastReadAt === 'number' ? bot.lastReadAt : undefined;
+    const reported = this.reportedRead.get(key) ?? 0;
+    if (!peer?.call || hostRead === undefined || nextAt <= reported || nextAt <= hostRead) return;
+    this.reportedRead.set(key, nextAt);
+    Promise.resolve(peer.call('maker:remote-resources:invoke', [{
+      client: descriptor(this.app.locale),
+      collectionId: collection,
+      actionId: 'read',
+      resourceRef: { collectionId: collection, kind: 'bot', id: botId },
+      input: { at: nextAt },
+    }])).then(() => {
+      if (bot && nextAt > (bot.lastReadAt ?? 0)) bot.lastReadAt = nextAt;
+    }).catch(() => {
+      if (this.reportedRead.get(key) === nextAt) this.reportedRead.delete(key);
+    });
+  }
   rows() {
+    this.ensureReadStateLoaded();
+    this.ensurePinStateLoaded();
     const homes = new Map(this.actors.map(a => [a.externalId, a]));
     const rows = new Map();
+    const hostedBotsByKey = new Map();
+    let fallbackCleaned = false;
     for (const { profile, memberNames, unreadByThread, mentionedSeqs, previewFromMainPage, topicReplies, topicRoots, ...row } of this.groups.rows.values()) {
       if (!this.groups.personal.hidden(row.id)) rows.set(row.key, row);
     }
@@ -91,23 +391,120 @@ export class Companions {
         rows.set(row.key, { ...row, faces });
       }
       for (const row of peer.bots || []) {
+        hostedBotsByKey.set(row.key, row);
+        if (this.pinStateLoaded && row.supportsPin && (row.key in this.localPins.bots)) {
+          delete this.localPins.bots[row.key];
+          fallbackCleaned = true;
+        }
         const actor = homes.get(row.id);
         if (actor && actor.homeDeviceId !== row.host) continue;
         const cloudImage = publicAvatar(actor?.avatar);
-        rows.set(row.key, { ...row, recentCall: peer.callReads?.get(row.key)?.revision === row.revision && peer.callReads?.get(row.key)?.result === true,
+        const unreadHint = this.resolveHostUnread(row);
+        const liveSignal = row.sessionId ? peer.signals?.get(row.sessionId) : undefined;
+        const livePhase = liveSignal?.isTurnRunning || liveSignal?.activityPhase === 'running' ||
+          liveSignal?.activityPhase === 'needs-interaction' || liveSignal?.activityAttention === true
+          ? liveSignal.activityPhase : undefined;
+        rows.set(row.key, { ...row, unreadHint,
+          isCloud: !!actor,
+          homed: !!(actor && actor.homeDeviceId === row.host),
+          ...(livePhase ? { livePhase } : {}),
+          ...(liveSignal?.isTurnRunning ? { liveRunning: true } : {}),
+          recentCall: peer.callReads?.get(row.key)?.revision === row.revision && peer.callReads?.get(row.key)?.result === true,
           ...(cloudImage && !row.preset && !row.usesGlyph ? { cloudImage } : {}) });
       }
     }
+    if (fallbackCleaned) this.savePinState();
+    this.reconcileOptimisticPins(hostedBotsByKey);
     for (const actor of homes.values()) {
       const host = actor.homeDeviceId, id = actor.externalId, key = rowKey(host, id);
       const hosted = rows.get(key);
       const cached = this.direct.get(actor.id);
       const direct = cached && !this.groups.personal.hidden(cached.roomId) ? cached : undefined;
-      if (!hosted) rows.set(key, { key, host, id, title: actor.name, actor: actor.id,
+      if (!hosted) rows.set(key, { key, host, id, title: actor.name, actor: actor.id, isCloud: true, homed: true,
         updated: direct?.updated || 0, preview: direct?.preview || '', ...portraitFields(actor.name, actor.avatar) });
     }
-    return [...rows.values()].map(row => ({...row, badge:resolveTeammateStatus({online:row.host ? this.app.available(row.host) : true,
-      quietOffline:!!row.actor, activities:row.phase ? [{phase:row.phase}] : [], unread:!!(row.unread || row.unreadHint), working:row.running})})).sort((a, b) => b.updated - a.updated || a.key.localeCompare(b.key));
+    return [...rows.values()].map(row => {
+      // Official v0.1.174 & PR #17840: groups never show exterior red error dots from companion failures,
+      // and muted groups suppress unread exterior attention.
+      // PR #20507: if companion's done dot came from delegated tasks acknowledged by opening the companion,
+      // suppress the companion's aggregated green done dot while keeping individual nested task unread dots.
+      const effectivePhase = row.group && row.phase === 'error' ? undefined : row.phase;
+      const doneToken = row.revision || String(row.updated || '');
+      const suppressDoneDot = !row.group && effectivePhase === 'completed' && !row.liveRunning && !row.livePhase &&
+        this.isCompanionTaskDoneAcked(row.host, row.id, doneToken);
+      const activities = [];
+      if (effectivePhase && !suppressDoneDot) activities.push({ phase: effectivePhase });
+      if (row.livePhase && !(row.group && row.livePhase === 'error')) activities.push({ phase: row.livePhase });
+      const groupUnreadAttention = row.group ? (!row.muted && row.mentioned === true) : !!(row.unread || row.unreadHint);
+      const pin = this.pinStateOf(row);
+      return { ...row,
+        pinned: pin.pinned,
+        pinnedAt: pin.pinnedAt,
+        canPin: this.canTogglePin(row),
+        badge: resolveTeammateStatus({ online: row.host ? this.app.available(row.host) : true,
+          quietOffline: !!row.actor, activities,
+          unread: groupUnreadAttention, working: Boolean(row.running || row.liveRunning) }) };
+    }).sort((a, b) => {
+      const pinDiff = Number(!!b.pinned) - Number(!!a.pinned);
+      if (pinDiff !== 0) return pinDiff;
+      if (a.pinned && b.pinned) {
+        const pinAtDiff = (b.pinnedAt || 0) - (a.pinnedAt || 0);
+        if (pinAtDiff !== 0) return pinAtDiff;
+      }
+      return (b.updated || 0) - (a.updated || 0) || a.key.localeCompare(b.key);
+    });
+  }
+  hiddenGroups() {
+    return [...(this.groups.hiddenRows?.values() || [])]
+      .sort((a, b) => (b.updated || 0) - (a.updated || 0) || a.title.localeCompare(b.title));
+  }
+  async restoreHiddenGroup(groupId) {
+    if (!chatId(groupId)) throw feedbackError('action_unavailable');
+    await this.groups.personal.setHidden(
+      (path, method, body) => this.api(path, body, method),
+      groupId,
+      false,
+      util.generateRandomUUID(true),
+    );
+    this.groups.hiddenRows?.delete(groupId);
+    await this.refresh();
+    this.publish();
+    return true;
+  }
+  queuePendingReadAck(roomId, threadKey, thread, seq) {
+    if (!chatId(roomId) || !chatCursor(seq)) return;
+    const key = roomId + ':' + (threadKey || 'main');
+    const prev = this.pendingReadAcks.get(key);
+    if (!prev || BigInt(seq) > BigInt(prev.seq)) {
+      this.pendingReadAcks.set(key, { roomId, threadKey: threadKey || 'main', thread: thread || '', seq });
+    }
+  }
+  async flushPendingReadAcks() {
+    if (!this.pendingReadAcks.size) return;
+    for (const [key, entry] of [...this.pendingReadAcks.entries()]) {
+      if (this.app.companions !== this) return;
+      try {
+        const receipt = await this.api('/conversations/' + entry.roomId + '/read', {
+          operationId: 'read-' + entry.roomId + ':' + entry.threadKey + ':' + entry.seq,
+          readSeq: entry.seq,
+          ...(entry.thread ? { threadRootId: entry.thread } : {}),
+        });
+        if (this.app.companions !== this) return;
+        const current = this.pendingReadAcks.get(key);
+        if (current && BigInt(current.seq) <= BigInt(entry.seq)) this.pendingReadAcks.delete(key);
+        if (chatCursor(receipt?.readSeq)) {
+          const latest = this.groups.rows.get(entry.roomId);
+          if (latest?.unreadByThread) {
+            const pending = latest.unreadByThread.get(entry.threadKey) || [];
+            latest.unreadByThread.set(entry.threadKey, pending.filter(n => BigInt(n) > BigInt(receipt.readSeq)));
+            latest.unread = unreadCount(latest.unreadByThread);
+            latest.mentioned = hasUnreadMention(latest);
+          }
+        }
+      } catch (error) {
+        if (lostRoom(error)) this.pendingReadAcks.delete(key);
+      }
+    }
   }
   loadCall(key, visible = true) {
     if (!visible) { this.visibleBuddies.delete(key); return; }
@@ -220,7 +617,11 @@ export class Companions {
           if (!this.groups.directRooms.has(cached.roomId) || this.groups.personal.hidden(cached.roomId)) this.direct.delete(id);
         }
         this.publish();
-        await Promise.all([this.saveGroupActivity(key), actors.status === 'fulfilled' ? this.readDirectPreviews() : undefined]);
+        await Promise.all([
+          this.flushPendingReadAcks(),
+          this.saveGroupActivity(key),
+          actors.status === 'fulfilled' ? this.readDirectPreviews() : undefined,
+        ]);
       }
     } catch (error) {
       if (app.companions !== this) return;
@@ -287,7 +688,8 @@ export class Companions {
       const portrait = member.avatarUrl || member.avatar;
       return { ...portraitFields(title), ...(buddy || {}), ...(portrait ? portraitFields(title, portrait) : {}),
         id: member.botId, key: JSON.stringify([room.key, member.botId]), host: room.host, title, role: member.role,
-        kind: member.actorKind, owned: member.isOwned, assistant: member.assistant, status: member.status,
+        kind: member.actorKind, owned: member.isOwned, isSelf: member.isSelf, assistant: member.assistant, status: member.status,
+        guestAccess: member.guestAccess, accessRevision: member.accessRevision,
         displayName: member.displayName, nickname: member.nickname, ownerName: member.ownerName,
         orgName: member.orgName, showOrgName: member.showOrgName, external: member.external,
         department: member.department, departmentPath: member.departmentPath };
@@ -312,8 +714,17 @@ export class Companions {
     }
   }
   close() {
-    if (this.open) clearTimeout(this.open.readTimer);
-    clearTimeout(this.open?.focusTimer);
+    if (this.open) {
+      clearTimeout(this.open.readTimer);
+      clearTimeout(this.open.focusTimer);
+      // PR #17924: preserve un-acknowledged read progress when leaving a group so recovery flushes it.
+      if (this.open.group && !this.open.host && this.open.seen) {
+        const roomId = this.open.id, thread = this.open.thread || '', threadKey = thread || 'main', seq = this.open.seen;
+        this.open.seen = undefined;
+        this.queuePendingReadAck(roomId, threadKey, thread, seq);
+        this.flushPendingReadAcks().catch(() => {});
+      }
+    }
     clearTimeout(this.open?.timer);
     if (this.open?.transfer) { this.open.transfer.cancelled = true; this.open.transfer.abort?.(); }
     this.open = null;
@@ -337,6 +748,10 @@ export class Companions {
   }
   async openRoom(row, target, root) {
     this.close();
+    if (row.group) {
+      this.seenGroupErrors.set(row.key, Math.max(row.updated || 0, Date.now()));
+      if (row.phase === 'error') this.publish();
+    }
     const room = { botId: row.id, key: row.key, group: !!row.group, host: row.host, id: row.group ? row.id : target?.conversation || '',
       actor: row.actor, messages: new Map(), focus: target?.message, navigationEpoch: this.app.navigationEpoch };
     room.waitingForHost = !target && !!row.actor && !row.group && (!this.app.directoryReady || this.app.available(row.host));
@@ -472,7 +887,9 @@ export class Companions {
           latest.mentioned = hasUnreadMention(latest);
           this.publish();
         }
-      } catch { }
+      } catch {
+        this.queuePendingReadAck(room.id, threadKey, thread, seq);
+      }
       finally {
         room.reading = false;
         if (room.seen && this.open === room) room.readTimer = setTimeout(ack,250);
@@ -498,6 +915,7 @@ export class Companions {
         if (current()) {
           room.hostProfile = profile;
           room.messages = new Map(messages.map(m => [m.id, m]));
+          this.seenGroupErrors.set(room.key, Math.max(Date.now(), this.seenGroupErrors.get(room.key) || 0));
           this.app.show({ cloudProfile: this.groupProfile(room) });
           this.present(room);
         }
@@ -551,12 +969,18 @@ export class Companions {
       if (!older && !before) room.gap = undefined;
       let hitClearBoundary = false;
       if (!older) {
+        let clearedAny = false;
         for (const [id, old] of room.messages) {
-          const cleared = clearBoundary !== null && old.time <= clearBoundary;
-          if (cleared) hitClearBoundary = true;
+          const oldTime = Date.parse(old.createdAt);
+          const cleared = clearBoundary !== null && Number.isFinite(oldTime) && oldTime <= clearBoundary;
+          if (cleared) clearedAny = true;
           if (!retain || BigInt(old.seq) >= BigInt(before) || cleared) {
             room.messages.delete(id);
           }
+        }
+        if (clearedAny && room.messages.size === 0) {
+          room.gap = undefined;
+          room.loadedOlder = false;
         }
         if (!retain) room.loadedOlder = false;
       }

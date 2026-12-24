@@ -1,4 +1,29 @@
 import { Companion } from '../services/workspace';
+import { MOTION_FAST_MS, motionParam } from './Motion';
+
+const AVATAR_URI_CACHE: Map<string, string> = new Map();
+const AVATAR_CACHE_LIMIT: number = 256;
+
+function avatarCacheKey(row: Companion): string {
+  const image = row.avatarImage || '';
+  const cloud = row.cloudImage || '';
+  if (!image && !cloud) return '';
+  return (row.host || '') + '|' + image + '|' + cloud;
+}
+
+function rememberAvatarUri(key: string, uri: string): void {
+  if (!key || !uri) return;
+  if (AVATAR_URI_CACHE.has(key)) AVATAR_URI_CACHE.delete(key);
+  AVATAR_URI_CACHE.set(key, uri);
+  if (AVATAR_URI_CACHE.size > AVATAR_CACHE_LIMIT) {
+    const oldest = AVATAR_URI_CACHE.keys().next();
+    if (!oldest.done) AVATAR_URI_CACHE.delete(oldest.value);
+  }
+}
+
+export function clearAvatarUriCache(): void {
+  AVATAR_URI_CACHE.clear();
+}
 
 export function companionPortraitKey(row: Companion): string {
   return JSON.stringify([row.key, row.title, row.avatar, row.preset, row.avatarImage, row.cloudImage, row.actor,
@@ -11,16 +36,43 @@ struct Portrait {
   row: Companion = { key: '', host: '', id: '', title: '', avatar: '' };
   load: (row: Companion, visible: () => boolean) => Promise<string> = async () => '';
   @State private source: string = '';
+  @State private loaded: boolean = false;
+  private decodePx: number = 96;
+  private cacheKey: string = '';
   private visible: boolean = false;
   private revision: number = 0;
+
+  aboutToAppear(): void {
+    this.decodePx = Math.max(48, Math.min(256, Math.ceil(this.getUIContext().vp2px(this.portraitSize))));
+    if (this.row.preset) {
+      this.loaded = true;
+      return;
+    }
+    this.cacheKey = avatarCacheKey(this.row);
+    const cached = this.cacheKey ? AVATAR_URI_CACHE.get(this.cacheKey) : undefined;
+    if (cached) {
+      this.source = cached;
+      this.loaded = true;
+    }
+  }
 
   private setOnScreen(onScreen: boolean): void {
     if (this.visible === onScreen) return;
     this.visible = onScreen;
     const revision = ++this.revision;
     if (!onScreen || this.row.preset || this.source || (!this.row.avatarImage && !this.row.cloudImage)) return;
+    const key = this.cacheKey || avatarCacheKey(this.row);
+    const cached = key ? AVATAR_URI_CACHE.get(key) : undefined;
+    if (cached) {
+      this.source = cached;
+      this.loaded = true;
+      return;
+    }
     const current = (): boolean => this.visible && this.revision === revision;
-    this.load(this.row, current).then((uri: string) => { if (current()) this.source = uri; });
+    this.load(this.row, current).then((uri: string) => {
+      if (uri) rememberAvatarUri(key, uri);
+      if (current() && uri) this.source = uri;
+    });
   }
 
   aboutToDisappear(): void { this.setOnScreen(false); }
@@ -30,11 +82,23 @@ struct Portrait {
       if (this.row.preset) {
         Image(this.row.preset === 'cindy' ? $r('app.media.buddy_cindy') : this.row.preset === 'dash' ? $r('app.media.buddy_dash') : $r('app.media.buddy_lizi'))
           .width('100%').height('100%').objectFit(ImageFit.Cover)
-      } else if (this.source) {
-        Image(this.source).id('companion-avatar-image').width('100%').height('100%').objectFit(ImageFit.Cover)
-          .onError(() => { this.source = ''; })
+          .sourceSize({ width: this.decodePx, height: this.decodePx })
       } else {
-        Text(this.row.avatar).fontSize(this.portraitSize * 0.5).fontColor($r('app.color.ink')).textAlign(TextAlign.Center)
+        if (!this.loaded) {
+          Text(this.row.avatar).fontSize(this.portraitSize * 0.5).fontColor($r('app.color.ink')).textAlign(TextAlign.Center)
+        }
+        if (this.source) {
+          Image(this.source).id('companion-avatar-image').width('100%').height('100%').objectFit(ImageFit.Cover)
+            .sourceSize({ width: this.decodePx, height: this.decodePx })
+            .opacity(this.loaded ? 1 : 0)
+            .animation(motionParam(MOTION_FAST_MS))
+            .onComplete(() => { this.loaded = true; })
+            .onError(() => {
+              if (this.cacheKey) AVATAR_URI_CACHE.delete(this.cacheKey);
+              this.source = '';
+              this.loaded = false;
+            })
+        }
       }
     }.width(this.portraitSize).height(this.portraitSize).borderRadius(this.portraitSize / 2).clip(true).backgroundColor($r('app.color.chip')).accessibilityLevel('no')
       .onVisibleAreaChange([0], (visible: boolean, ratio: number) => { this.setOnScreen(visible && ratio > 0); })
@@ -61,7 +125,7 @@ export struct CompanionAvatar {
   }
 
   build() {
-    if (!this.row.group) {
+    if (!this.row.group || this.row.cloudImage || this.row.avatarImage) {
       Portrait({ row: this.row, portraitSize: this.portraitSize, load: this.load })
     } else if (this.row.faces?.length) {
       Stack({ alignContent: Alignment.TopStart }) {

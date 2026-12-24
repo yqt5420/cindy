@@ -1337,6 +1337,14 @@
       "value": "Der Computer benötigt die Berechtigung zur Bildschirmaufnahme"
     },
     {
+      "name": "task_desktop_lock_screen_required",
+      "value": "Windows ist gesperrt. Entsperren Sie den PC und prüfen Sie die derzeit nicht verfügbare Sperrbildschirmsteuerung in Cindy. Nach einem Neustart oder Update von Cindy ist eine erneute Freigabe nötig."
+    },
+    {
+      "name": "task_desktop_frame_timeout",
+      "value": "Zeitüberschreitung beim Warten auf das Bild. Verbinden Sie sich erneut."
+    },
+    {
       "name": "task_desktop_busy",
       "value": "Ein anderes Gerät zeigt diesen Computer an"
     },
@@ -3863,6 +3871,18 @@
     {
       "name": "off",
       "value": "Aus"
+    },
+    {
+      "name": "settings_chat_snow",
+      "value": "Schneeeffekt im Chat"
+    },
+    {
+      "name": "settings_chat_snow_save_failed",
+      "value": "Die Einstellung für den Schneeeffekt konnte nicht gespeichert werden."
+    },
+    {
+      "name": "winter_cat_label",
+      "value": "Schwarze Katze"
     }
   ]
 }

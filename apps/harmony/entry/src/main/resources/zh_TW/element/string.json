@@ -1337,6 +1337,14 @@
       "value": "電腦未授權螢幕錄制"
     },
     {
+      "name": "task_desktop_lock_screen_required",
+      "value": "Windows 已鎖定，暫時無法控制鎖定畫面。請在電腦上解鎖，檢查 Cindy 的「鎖定畫面控制」。若剛重新啟動或更新過 Cindy，請重新授權。"
+    },
+    {
+      "name": "task_desktop_frame_timeout",
+      "value": "等候電腦畫面逾時，請重新連線。"
+    },
+    {
       "name": "task_desktop_busy",
       "value": "這台電腦正由其他設備查看"
     },
@@ -3863,6 +3871,18 @@
     {
       "name": "off",
       "value": "已關閉"
+    },
+    {
+      "name": "settings_chat_snow",
+      "value": "對話飄雪"
+    },
+    {
+      "name": "settings_chat_snow_save_failed",
+      "value": "未能儲存對話飄雪設定，請稍後重試。"
+    },
+    {
+      "name": "winter_cat_label",
+      "value": "黑貓"
     }
   ]
 }

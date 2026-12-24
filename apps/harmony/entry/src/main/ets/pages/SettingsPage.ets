@@ -2,6 +2,7 @@ import { bundleManager, common } from '@kit.AbilityKit';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import {
   changeBooleanPreference,
+  changeChatSnowEnabled,
   changeDisplayMode,
   changeInterfaceLanguage,
   changeStringPreference,
@@ -34,6 +35,8 @@ export struct SettingsPage {
   settingsService?: SettingsService;
   dictionary: () => Promise<DictionaryView> = async () => ({ rows: [], available: false });
   @StorageProp('colorBlindFriendly') private colorBlind: boolean = false;
+  @StorageProp('chatSnowEnabled') private chatSnowEnabled: boolean = true;
+  @State private snowToggleRevision: number = 0;
   @StorageProp('appWallpaper') private wallpaper: WallpaperChoice = 'none';
   @StorageProp('classicalStyle') private classicalStyle: ClassicalStyle = 'traditional';
   @State private terms: VoiceTerm[] = [];
@@ -286,7 +289,7 @@ export struct SettingsPage {
               }.width('100%').alignItems(HorizontalAlign.Start).padding(12)
             }
           }, (term: VoiceTerm) => term.key)
-        }.layoutWeight(1).width('100%').id('settings-dictionary-list')
+        }.layoutWeight(1).width('100%').id('settings-dictionary-list').edgeEffect(EdgeEffect.Spring)
         OptionRow({ settingsRow: true, label: $r('app.string.refresh'), control: 'dictionary-refresh', action: () => this.loadDictionary() })
       }
     }.width('100%').height('100%').padding(16)
@@ -312,6 +315,18 @@ export struct SettingsPage {
   private async toggleColorBlind(enabled: boolean): Promise<void> {
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
     await changeBooleanPreference(ctx, 'colorBlindFriendly', enabled);
+  }
+
+  private async toggleChatSnow(enabled: boolean): Promise<void> {
+    if (enabled === this.chatSnowEnabled) return;
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    try {
+      await changeChatSnowEnabled(ctx, enabled);
+    } catch {
+      this.getUIContext().getPromptAction().showToast({ message: $r('app.string.settings_chat_snow_save_failed') });
+    } finally {
+      this.snowToggleRevision++;
+    }
   }
 
   private async pickClassicalStyle(style: ClassicalStyle): Promise<void> {
@@ -340,7 +355,7 @@ export struct SettingsPage {
     }
     else if (this.picker === 'dictionary') { this.dictionarySheet() }
     else if (this.picker === 'language') {
-      Scroll() { this.interfaceChoices() }.id('language-choices').width('100%').height('100%').scrollBar(BarState.Auto)
+      Scroll() { this.interfaceChoices() }.id('language-choices').width('100%').height('100%').scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring)
     }
     else { this.interfaceChoices() }
   }
@@ -402,6 +417,14 @@ export struct SettingsPage {
             Toggle({ type: ToggleType.Switch, isOn: this.colorBlind }).id('settings-colorblind-switch').selectedColor($r('app.color.action'))
               .accessibilityText($r('app.string.settings_status_colors')).onChange((v: boolean) => { this.toggleColorBlind(v); })
           }.width('100%').constraintSize({ minHeight: 52 }).padding({ left: 16, right: 16 })
+          this.separator()
+          Row({ space: 12 }) {
+            Text($r('app.string.settings_chat_snow')).fontSize(16 * this.uiScale).fontColor($r('app.color.ink')).layoutWeight(1)
+            ForEach([this.snowToggleRevision], (_rev: number) => {
+              Toggle({ type: ToggleType.Switch, isOn: this.chatSnowEnabled }).id('settings-chat-snow-switch').selectedColor($r('app.color.action'))
+                .accessibilityText($r('app.string.settings_chat_snow')).onChange((v: boolean) => { this.toggleChatSnow(v); })
+            }, (rev: number) => rev.toString())
+          }.width('100%').constraintSize({ minHeight: 52 }).padding({ left: 16, right: 16 })
         }
       }
       ListItem() {
@@ -460,11 +483,12 @@ export struct SettingsPage {
           .constraintSize({ minHeight: 52 }).fontSize(16 * this.uiScale).fontColor($r('app.color.danger')).backgroundColor($r('app.color.panel'))
           .borderRadius(12).enabled(!this.busy).onClick(this.logout)
       }.padding({ left: 16, right: 16 })
-    }.id('settings-scroll').width('100%').height('100%').scrollBar(BarState.Auto).contentStartOffset(4).contentEndOffset(12)
+    }.id('settings-scroll').width('100%').height('100%').cachedCount(4).edgeEffect(EdgeEffect.Spring).scrollBar(BarState.Auto).contentStartOffset(4).contentEndOffset(12)
       .bindSheet(!!this.picker, this.choices(), {
         height: ['bubble', 'language', 'dictionary', 'voice', 'provider-shares', 'account-deletion', 'developer', 'wallpaper'].includes(this.picker) ? SheetSize.LARGE : SheetSize.FIT_CONTENT,
         dragBar: true,
         showClose: ['bubble', 'dictionary', 'voice', 'provider-shares', 'account-deletion', 'developer', 'wallpaper', 'gift-card'].includes(this.picker),
+        radius: { topLeft: 24, topRight: 24, bottomLeft: 0, bottomRight: 0 },
         backgroundColor: $r('app.color.panel'),
         onWillDismiss: (event: DismissSheetAction) => { this.picker = ''; event.dismiss(); }
       })

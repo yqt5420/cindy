@@ -3,6 +3,7 @@ import { pdfService, pdfViewManager, PdfView } from '@kit.PDFKit';
 import { MediaInfo, PreviewAsset } from '../services/workspace';
 import { fileVisual } from '../services/messageAttachments';
 import { originalAsset, shortText, useOriginal } from '../services/attachmentFiles';
+import { chunkPreviewText, isBinaryFilePath } from '../services/taskTools';
 import { AnnotationInk, PreparedAsset, preparePicture } from '../services/imageAnnotation';
 import { PillAction } from './Controls';
 
@@ -47,6 +48,7 @@ export struct AttachmentPreviewPage {
   @State private reading: boolean = false;
   @State private docError: boolean = false;
   @State private text: string | undefined = undefined;
+  @State private textChunks: string[] = [];
   @State private pdf: pdfViewManager.PdfController | undefined = undefined;
   private alive: boolean = true;
   private readRevision: number = 0;
@@ -58,7 +60,7 @@ export struct AttachmentPreviewPage {
   private initialY: number = 0;
 
   private context(): common.UIAbilityContext { return this.getUIContext().getHostContext() as common.UIAbilityContext; }
-  private imageFile(): boolean { return !!this.file.mimeType?.startsWith('image/') || this.file.image === true; }
+  private imageFile(): boolean { return !!this.file.mimeType?.startsWith('image/') || this.file.image === true || this.kind() === 'image'; }
   private kind(): string { return fileVisual(this.file); }
   private resetScale(): void { this.zoom = 1; this.x = 0; this.y = 0; }
   private selectionChanged(): void {
@@ -69,7 +71,7 @@ export struct AttachmentPreviewPage {
   private release(): void {
     this.readRevision++; this.stopRead?.(); this.stopRead = undefined;
     this.pdf?.releaseDocument(); this.pdf = undefined;
-    this.contentAsset?.dispose?.(); this.contentAsset = undefined; this.text = undefined; this.docError = false; this.reading = false;
+    this.contentAsset?.dispose?.(); this.contentAsset = undefined; this.text = undefined; this.textChunks = []; this.docError = false; this.reading = false;
   }
   aboutToAppear(): void { this.alive = true; if (this.backHandler) this.backHandler.handle = this.handleBack; this.sourceChanged(); }
   aboutToDisappear(): void { if (this.backHandler?.handle === this.handleBack) this.backHandler.handle = undefined; this.alive = false; this.stopExport?.(); this.release(); }
@@ -84,7 +86,8 @@ export struct AttachmentPreviewPage {
     const kind = this.kind();
     const isPdf = kind === 'pdf';
     if (!this.source || this.imageFile() || !(isPdf || kind === 'code' || kind === 'text')) return;
-    if (!this.file.size || this.file.size > (isPdf ? 30 * 1024 * 1024 : 64 * 1024)) return;
+    if (!isPdf && isBinaryFilePath(this.file.name)) return;
+    if (this.file.size && this.file.size > (isPdf ? 30 * 1024 * 1024 : 2 * 1024 * 1024)) return;
     this.reading = true;
     let asset: PreviewAsset | undefined;
     let pdf: pdfViewManager.PdfController | undefined;
@@ -99,10 +102,15 @@ export struct AttachmentPreviewPage {
         if (revision === this.readRevision) { this.pdf = pdf; pdf = undefined; }
       } else {
         const value = await shortText(asset);
-        if (revision === this.readRevision) this.text = value;
+        if (revision === this.readRevision) {
+          this.text = value;
+          this.textChunks = chunkPreviewText(value);
+        }
       }
       if (revision === this.readRevision) { this.contentAsset = asset; asset = undefined; }
-    } catch { if (revision === this.readRevision) this.docError = true; }
+    } catch (error) {
+      if (revision === this.readRevision && (error as Error)?.message !== 'BINARY_FILE') this.docError = true;
+    }
     finally {
       pdf?.releaseDocument(); await asset?.dispose?.();
       if (revision === this.readRevision) { this.reading = false; this.stopRead = undefined; }
@@ -262,10 +270,15 @@ export struct AttachmentPreviewPage {
       PdfView({ controller: this.pdf, pageLayout: pdfService.PageLayout.LAYOUT_SINGLE, isContinuous: true,
         showScroll: true, pageFit: pdfService.PageFit.FIT_PAGE }).id('preview-pdf').width('100%').height('100%').padding({ top: 58 })
     } else if (this.text !== undefined) {
-      Scroll() {
-        Text(this.text).fontSize(15 * this.uiScale).fontColor($r('app.color.ink')).copyOption(CopyOptions.InApp)
-          .width('100%').padding(16).fontFamily(this.kind() === 'code' ? 'monospace' : 'sans-serif')
-      }.id('preview-text').width('100%').height('100%').align(Alignment.TopStart).padding({ top: 58 })
+      List() {
+        ForEach(this.textChunks, (chunk: string, idx: number) => {
+          ListItem() {
+            Text(chunk).fontSize(15 * this.uiScale).fontColor($r('app.color.ink')).copyOption(CopyOptions.LocalDevice)
+              .width('100%').padding({ left: 16, right: 16, top: idx === 0 ? 12 : 2, bottom: idx === this.textChunks.length - 1 ? 24 : 2 })
+              .fontFamily(this.kind() === 'code' ? 'monospace' : 'sans-serif')
+          }
+        }, (_chunk: string, idx: number) => 'p-' + this.readRevision + '-' + idx)
+      }.id('preview-text').width('100%').height('100%').cachedCount(4).edgeEffect(EdgeEffect.Spring).padding({ top: 58 })
     } else if (this.source && (this.kind() === 'video' || this.kind() === 'audio')) {
       Video({ src: this.source }).id('preview-player').width('100%').height('100%').controls(true).autoPlay(false).objectFit(ImageFit.Contain)
     } else if (this.source && !this.reading && !this.docError) {

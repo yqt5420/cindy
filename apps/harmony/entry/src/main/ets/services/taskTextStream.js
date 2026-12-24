@@ -1,6 +1,7 @@
 import { readRemoteTextSnapshot, reconcileRemoteText } from './protocol.generated';
 
 function rowKey(row) { return row.clientId || row.id.replace(/^history-live:/, ''); }
+function rowText(row) { return row && 'messageText' in row && typeof row.messageText === 'string' ? row.messageText : (row?.title || ''); }
 function provisional(row) { return row.streaming || row.id.startsWith('history-live:'); }
 
 export class TaskTextStream {
@@ -68,7 +69,8 @@ export class TaskTextStream {
         if (this.current === key) this.current = undefined;
       } else {
         block.id = rowKey(match);
-        if (match.title.startsWith(block.text)) block.text = match.title;
+        const matchText = rowText(match);
+        if (matchText.startsWith(block.text)) block.text = matchText;
       }
     }
     this.tail = rows.length ? rowKey(rows[rows.length - 1]) : undefined;
@@ -105,7 +107,8 @@ export class TaskTextStream {
     const existing = this.pending.get(key) || (id && [...this.pending.values()].find(b => b.id === id));
     if (existing) key = existing.key;
     else if (!key) key = 'local:' + (++this.serial);
-    const block = existing || { key, id, text:row?.title || '', anchor:this.tail, createdAt:snapshot?.createdAt || new Date().toISOString() };
+    const existingText = row ? rowText(row) : '';
+    const block = existing || { key, id, text: existingText, anchor: this.tail, createdAt: snapshot?.createdAt || new Date().toISOString() };
     if ((block.final || block.ended) && !data.isFinal) return;
     if (id) block.id = id;
     if (data.isFinal) {
@@ -114,7 +117,7 @@ export class TaskTextStream {
       block.final = true;
     } else {
       block.text = reconcileRemoteText(block.text, data.text, { snapshot: data.isFullText === true, durable: false });
-      if (row?.title && row.title.startsWith(block.text)) block.text = row.title;
+      if (existingText && existingText.startsWith(block.text)) block.text = existingText;
     }
     this.source = undefined;
     this.pending.set(key, block);
@@ -130,8 +133,13 @@ export class TaskTextStream {
       const source = block.id && this.history.get(block.id);
       if (source) {
         const i = result.findIndex(row => row.id === source.id);
-        if (i >= 0 && block.text.length > source.title.length && block.text.startsWith(source.title)) {
-          result[i] = { ...result[i], title:block.text };
+        const baseText = rowText(source);
+        if (i >= 0 && block.text.length > baseText.length && block.text.startsWith(baseText)) {
+          result[i] = {
+            ...result[i],
+            title: block.text,
+            ...('messageText' in result[i] ? { messageText: block.text } : {}),
+          };
         }
       } else {
         result.push({ id:'stream:' + block.key, clientId:block.id || '', role:'assistant', title:block.text, createdAt:block.createdAt });

@@ -1,5 +1,5 @@
 import { formatCompactTokens, formatRemoteMoney, resolveSessionTotalMoney, remoteSessionDisplayTitle, formatRemoteSessionSidebarTime, isTeammateOwnInboxTask, taskInboxSection, taskSnoozeUntil, liveTaskPriorityRank, getSessionListCollapseView, getSessionArchivedActivityAt, hasPendingSessionInterruption, resolveMobileSessionRightStatus,
-  sessionTaskProjectIconDirectory, automationGroupKey, deviceDisplayName } from './protocol.generated';
+  sessionTaskProjectIconDirectory, automationGroupKey, deviceDisplayName, normalizeProjectOrderPath } from './protocol.generated';
 import { managementText } from './homeManagement';
 
 const MINUTE_MS = 60000;
@@ -21,7 +21,7 @@ export function homeDirectoryState(state, previous, visible = true) {
   const liveHosts = state.liveHosts || [];
   const next = {
     account: state.account, devices: state.devices, device: state.device, relay: state.relay, linked: state.linked,
-    homeDisplay: state.homeDisplay, homeIndex: state.homeIndex, tasks, companions: state.companions,
+    homeDisplay: state.homeDisplay, hostProjectOrders: state.hostProjectOrders, homeIndex: state.homeIndex, tasks, companions: state.companions,
     companionsCollapsed: state.companionsCollapsed, showCollapsedCompanionAvatars: state.showCollapsedCompanionAvatars,
     companionError: state.companionError, networkUnavailable: state.networkUnavailable, connectionIssue: state.connectionIssue,
     manualUnsyncedHosts: state.manualUnsyncedHosts,
@@ -49,18 +49,28 @@ export function formatDeviceLabel(item, devices, locale) {
   return deviceDisplayName(item?.id || '', item?.title, unnamed, sources);
 }
 
-export function activityFields(signal, interrupted, schedule) {
-  const running = signal?.isTurnRunning === true || signal?.activityPhase === 'running' || schedule?.running === true;
+export const ERROR_BADGE_EXPIRY_MS = 4 * 60 * 60 * 1000;
+
+export function activityFields(signal, interrupted, schedule, workerRunning = false, nowMs = Date.now(), activityTimestamp = '') {
+  const running = signal?.isTurnRunning === true || signal?.activityPhase === 'running' || schedule?.running === true || workerRunning === true;
   const phase = ['running', 'needs-interaction', 'completed', 'error'].includes(signal?.activityPhase) ? signal.activityPhase : undefined;
   const attention = signal?.activityAttention === true;
   const cleared = !attention && (phase === 'completed' || phase === 'error');
   const scheduleUnreadCount = schedule?.unreadCount || 0;
   const scheduleHasUnreadFailedRun = schedule?.hasUnreadFailedRun === true;
   const pendingInteractionCount = phase === 'needs-interaction' ? 1 : 0;
-  const rightStatus = interrupted ? 'error' : resolveMobileSessionRightStatus({
+  let rightStatus = interrupted ? 'error' : resolveMobileSessionRightStatus({
     livePhase: cleared ? undefined : phase, liveAttention: attention,
     running, pendingInteractionCount, scheduleUnreadCount, scheduleHasUnreadFailedRun,
   });
+  // Official v0.1.174: task error red dot expires automatically after 4 hours.
+  if (rightStatus === 'error' && !interrupted && !scheduleHasUnreadFailedRun) {
+    const rawTs = signal?.updatedAt ?? signal?.lastActivityAt ?? activityTimestamp;
+    const ts = typeof rawTs === 'number' ? rawTs : Date.parse(rawTs || '');
+    if (Number.isFinite(ts) && ts > 0 && nowMs - ts > ERROR_BADGE_EXPIRY_MS) {
+      rightStatus = 'time';
+    }
+  }
   return {
     running, rightStatus,
     ...(pendingInteractionCount > 0 ? { pendingInteractionCount } : {}),
@@ -74,20 +84,33 @@ export function isHomeTaskListSession(row) {
   return row.orcaRole !== 'worker' && row.orcaRemoteLead == null;
 }
 
-export function homeTask(row, signal, schedule) {
+export function canMarkTaskUnread(item, offline = false, hasUnread = false) {
+  if (!item || !item.id || !item.host) return false;
+  if (item.status === 'archived' || item.source === 'plugin-page' || item.emptyDraft) return false;
+  if (offline || hasUnread || item.running || (item.scheduleUnreadCount || 0) > 0 || item.interrupted) return false;
+  if (['running', 'awaiting', 'done', 'error'].includes(item.rightStatus || '')) return false;
+  return true;
+}
+
+export function homeTask(row, signal, schedule, workerRunning = false, nowMs = Date.now()) {
   const interrupted = hasPendingSessionInterruption(row);
   const money = resolveSessionTotalMoney(row);
   const automationGenerated = row.source === 'scheduler' || (row.title || '').startsWith('[Schedule] ');
+  const rawTitle = typeof row.title === 'string' ? row.title.trim() : '';
+  const defaultDraftTitle = !rawTitle || /^(?:new task|new chat|untitled|新任务|新对话)$/i.test(rawTitle);
+  const emptyDraft = defaultDraftTitle && (row._count !== undefined ? row._count.messages === 0 : !row.lastTurnEndedAt && !row.userSendAt);
   const companion = row.companion?.id && row.companion?.role ? {
     id: row.companion.id,
     role: row.companion.role,
     ...(row.companion.routineId ? { routineId: row.companion.routineId } : {}),
   } : undefined;
+  const updated = row.lastActivityAt || row.userSendAt || row.updatedAt || row.createdAt || '';
   return {
     id: row.id, title: remoteSessionDisplayTitle({ ...row, title: row.title || '' }), pinnedAt: row.pinnedAt || '',
     costLabel: money ? formatRemoteMoney(money) : '', tokenLabel: row.totalTokenUsage > 0 ? formatCompactTokens(row.totalTokenUsage) : '',
     tags: Array.isArray(row.tags) ? row.tags.filter(tag => tag?.id && tag.color).map(tag => ({ id: tag.id, name: tag.name, color: tag.color })) : [],
-    teammate: isTeammateOwnInboxTask(row), botId: row.botId || row.companion?.botId,
+    teammate: isTeammateOwnInboxTask(row),
+    botId: row.botId || row.taskTeammate?.id || row.companion?.id || row.companion?.botId,
     ...(row.source ? { source: row.source } : {}),
     ...(row.workspaceKind ? { workspaceKind: row.workspaceKind } : {}),
     ...(companion ? { companion } : {}),
@@ -99,6 +122,8 @@ export function homeTask(row, signal, schedule) {
     ...(schedule?.latestRunAt ? { scheduleLatestRunAt: schedule.latestRunAt } : {}),
     ...(schedule?.unreadRunIds?.length ? { scheduleUnreadRunIds: schedule.unreadRunIds } : {}),
     ...(schedule?.allStopped ? { scheduleStopped: true } : {}),
+    ...(row.createdBySession?.sessionId ? { createdBySessionId: row.createdBySession.sessionId } : {}),
+    ...(row.orcaRole ? { orcaRole: row.orcaRole } : {}),
     snoozedAt: row.snoozedAt, snoozedUntil: row.snoozedUntil, userSendAt: row.userSendAt,
     ...('inboxHandledAt' in row ? { inboxHandledAt: row.inboxHandledAt } : {}),
     ...(row.lastTurnInboxPolicy === 'silent' || row.lastTurnInboxPolicy === 'notify' ? { lastTurnInboxPolicy: row.lastTurnInboxPolicy } : {}),
@@ -106,10 +131,10 @@ export function homeTask(row, signal, schedule) {
     ...(row.archivedAt ? { archivedAt: row.archivedAt } : {}),
     remoteHostId: row.remoteHostId || '',
     project: sessionTaskProjectIconDirectory(row) || '', summary: row.preview || row.summary || '',
-    created: row.createdAt || '', updated: row.lastActivityAt || row.userSendAt || row.updatedAt || row.createdAt || '',
+    created: row.createdAt || '', updated,
     agentKind: row.agentKind || '', lead: row.orcaRole === 'lead', attached: row.attached === true || row.deviceLinkAttached === true,
     remote: !!row.agentDeviceId, hasDraft: row.hasDraft === true || row.hasPausedQueue === true || row.composerDraft === true,
-    scheduled: automationGenerated, status: row.status || '', interrupted, ...activityFields(signal || row, interrupted, schedule),
+    scheduled: automationGenerated, status: row.status || '', interrupted, ...(emptyDraft ? { emptyDraft: true } : {}), ...activityFields(signal || row, interrupted, schedule, workerRunning, nowMs, updated),
   };
 }
 
@@ -271,10 +296,11 @@ export function cachedHomeTitle(row) {
   return row.title?.startsWith('[Schedule] ') ? remoteSessionDisplayTitle({ ...row, source: 'scheduler' }) : row.title;
 }
 
-export function groupHomeRows(rows, groupProjects, flat, searching, deviceOrder = [], collapsed = [], foldAutomations = !flat) {
-  const groups = [], projects = new Map();
+export function groupHomeRows(rows, groupProjects, flat, searching, deviceOrder = [], collapsed = [], foldAutomations = !flat, groupDialogue = false) {
+  const groups = [], projects = new Map(), dialogues = new Map();
   const pinned = [];
   const regular = [];
+  const perDeviceDialogue = !flat && deviceOrder.length > 1;
   for (const row of rows) {
     if (!flat && row.pinnedAt) { pinned.push(row); continue; }
     regular.push(row);
@@ -285,6 +311,17 @@ export function groupHomeRows(rows, groupProjects, flat, searching, deviceOrder 
       : JSON.stringify(['dialogue', row.host || ''])))
     : regular;
   for (const row of sourceRows) {
+    if (!flat && groupDialogue && !row.project) {
+      const key = perDeviceDialogue ? JSON.stringify(['dialogue', row.host || '']) : 'dialogue';
+      let group = dialogues.get(key);
+      if (!group) {
+        group = { key, kind: 'dialogue', head: row, rows: [], total: 0 };
+        dialogues.set(key, group);
+        groups.push(group);
+      }
+      group.rows.push(row);
+      continue;
+    }
     if (flat || !groupProjects || !row.project) {
       groups.push({ key: homeTaskKey(row), kind: 'task', head: row, rows: [row], total: row.automationGroup?.total || 1, hiddenCount: 0 });
       continue;
@@ -299,7 +336,7 @@ export function groupHomeRows(rows, groupProjects, flat, searching, deviceOrder 
     group.rows.push(row);
   }
   const nowMs = Date.now();
-  for (const group of projects.values()) {
+  for (const group of [...projects.values(), ...dialogues.values()]) {
     const totalSessions = group.rows.reduce((sum, row) => sum + (row.automationGroup?.total || 1), 0);
     const preview = getSessionListCollapseView({
       entries: group.rows, minVisibleCount: PROJECT_PREVIEW_LIMIT, showAll: false, isFiltering: searching,
@@ -346,12 +383,16 @@ const uniqueStrings = values => Array.isArray(values) ? [...new Set(values.filte
 export function readHomeDisplay(raw) {
   let value;
   try { value = JSON.parse(raw || '{}') || {}; } catch { value = {}; }
+  const projectOrderSet = value.projectOrderSet === true;
+  const projectOrder = projectOrderSet
+    ? (value.projectOrder === 'activity' ? 'activity' : 'custom')
+    : 'custom';
   return { layout: value.layout === 'text' ? 'text' : 'list', inbox: value.inbox === true,
-    projectOrder: value.projectOrder === 'custom' ? 'custom' : 'activity', manual: uniqueStrings(value.manual),
+    projectOrder, projectOrderSet, manual: uniqueStrings(value.manual),
     projects: uniqueStrings(value.projects), engines: uniqueStrings(value.engines).filter(v => ['pi','cc','codex'].includes(v)),
     days: [1,3,7,30].includes(value.days) ? value.days : 0,
     fields: Array.isArray(value.fields) ? infoFields.filter(k => value.fields.includes(k)) : ['time','harness','project','buddy'],
-    hideAutomation: value.hideAutomation === true, hideBuddies: value.hideBuddies === true, priority: value.priority === true };
+    hideAutomation: value.hideAutomation === true, hideBuddies: value.hideBuddies !== false, priority: value.priority === true };
 }
 export function matchesHomeDisplay(row, options, now) {
   return (!options.engines.length || options.engines.includes(row.agentKind === 'claude-code' ? 'cc' : row.agentKind)) &&
@@ -376,6 +417,18 @@ const archivedActivity = row => getSessionArchivedActivityAt({
   userSendAt: row.userSendAt,
   updatedAt: row.updated || '',
 }) || row.updated || '';
+function workingProjectSummary(rows) {
+  const names = new Set();
+  for (const row of rows) {
+    if (!row.project) continue;
+    const rawProject = row.projectName || row.project.split(/[\\/]/).filter(Boolean).pop();
+    const name = String(rawProject || '').trim();
+    if (!name || names.has(name)) continue;
+    if (names.size === 3) return [...names].join(' · ') + '…';
+    names.add(name);
+  }
+  return names.size ? [...names].join(' · ') : undefined;
+}
 export function inboxGroups(rows, now) {
   const sections = new Map(['inbox', 'working', 'snoozed', 'archived'].map(kind =>
     [kind, { key: 'inbox-' + kind, kind: 'inbox', head: { id: kind, title: '' }, rows: [], total: 0 }]));
@@ -394,6 +447,10 @@ export function inboxGroups(rows, now) {
     section.rows.sort((a, b) => (kind === 'snoozed' ? taskSnoozeUntil(a) - taskSnoozeUntil(b) : 0)
       || (Date.parse(activityAt(b)) || 0) - (Date.parse(activityAt(a)) || 0) || a.id.localeCompare(b.id));
     section.total = section.rows.length;
+    if (kind === 'working') {
+      const summary = workingProjectSummary(section.rows);
+      if (summary) section.projectSummary = summary;
+    }
   }
   const result = [...sections.values()];
   if (pinned.length) {
@@ -402,18 +459,55 @@ export function inboxGroups(rows, now) {
   }
   return result;
 }
+export function resolveHomeProjectOrder(viewerOrder, viewerManual, hostProjectOrders, activeHost) {
+  const hostOrder = activeHost && hostProjectOrders ? hostProjectOrders[activeHost] : undefined;
+  if (hostOrder && hostOrder.available !== false && hostOrder.authoritative) {
+    return {
+      source: 'host',
+      projectOrder: hostOrder.projectOrder === 'custom' ? 'custom' : 'activity',
+      manual: hostOrder.projectOrder === 'custom' ? (hostOrder.manualPaths || []) : [],
+    };
+  }
+  const effectiveViewer = viewerOrder === 'activity' ? 'activity' : 'custom';
+  return {
+    source: 'viewer',
+    projectOrder: effectiveViewer,
+    manual: effectiveViewer === 'custom' ? (viewerManual || []) : [],
+  };
+}
 export function orderHomeGroups(groups, manual) {
-  if (!manual.length) return groups;
-  const order = new Map(manual.map((key, i) => [key, i]));
-  const result = groups.slice();
+  const order = new Map();
+  for (let i = 0; i < (manual || []).length; i++) {
+    const raw = manual[i];
+    if (typeof raw !== 'string' || !raw) continue;
+    if (!order.has(raw)) order.set(raw, i);
+    const norm = normalizeProjectOrderPath(raw);
+    if (norm && !order.has(norm)) order.set(norm, i);
+  }
+  const rankOf = (group) => {
+    const direct = order.get(group.key);
+    if (direct !== undefined) return direct;
+    if (group.head?.project) {
+      const byPath = order.get(normalizeProjectOrderPath(group.head.project));
+      if (byPath !== undefined) return byPath;
+    }
+    return Infinity;
+  };
+  const result = [];
   let start = 0;
-  while (start < result.length) {
-    let end = start + 1;
-    while (end < result.length && result[end].kind !== 'device') end++;
-    const slots = [];
-    for (let i=start; i<end; i++) if (result[i].kind === 'project') slots.push(i);
-    const sorted = slots.map(i => result[i]).sort((a,b) => (order.get(a.key) ?? Infinity) - (order.get(b.key) ?? Infinity));
-    slots.forEach((index,i) => { result[index] = sorted[i]; });
+  while (start < groups.length) {
+    if (groups[start].kind === 'pinned' || groups[start].kind === 'device') {
+      result.push(groups[start]);
+      start++;
+      continue;
+    }
+    let end = start;
+    while (end < groups.length && groups[end].kind !== 'device' && groups[end].kind !== 'pinned') end++;
+    const slice = groups.slice(start, end);
+    const projects = slice.filter(g => g.kind === 'project')
+      .sort((a, b) => rankOf(a) - rankOf(b));
+    const rest = slice.filter(g => g.kind !== 'project');
+    result.push(...projects, ...rest);
     start = end;
   }
   return result;

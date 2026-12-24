@@ -1,6 +1,7 @@
 import util from '@ohos.util';
 import { AnswerCard, AnswerView, RichCell, CardItem, CardPalette, TaskAnswerCards, RichChoice, AnswerImageActions } from '../services/richCards';
 import { MessageSpan, messageSpans } from '../services/taskModel';
+import { ClickableMessageText } from './ClickableMessageText';
 import { AnswerMedia } from './AnswerMedia';
 import { AnswerImage } from './AnswerImage';
 import { AnswerFormula } from './AnswerFormula';
@@ -128,7 +129,7 @@ struct AnswerNode {
           .onChange((v:string)=>{const c=this.cell(i,j); if(c.value!==v) this.updateCell(i,c,v);})
       } else {
         Text(this.cell(i,j).value || this.cell(i,j).url || '').fontSize(15*this.textScale).fontColor(this.role()).layoutWeight(2)
-          .copyOption(CopyOptions.InApp).onClick(()=>{const url=this.cell(i,j).url; if(url) this.openLink(url);})
+          .copyOption(CopyOptions.LocalDevice).onClick(()=>{const url=this.cell(i,j).url; if(url) this.openLink(url);})
       }
     }.width('100%')
   }
@@ -136,7 +137,7 @@ struct AnswerNode {
     this.card?.editCell(this.node.id,index,cell.key,value); this.change('',true);
   }
   @Builder action() {
-    if (this.node.sendText) { Text(this.node.sendText).fontSize(14*this.textScale).fontColor($r('app.color.muted')).copyOption(CopyOptions.InApp) }
+    if (this.node.sendText) { Text(this.node.sendText).fontSize(14*this.textScale).fontColor($r('app.color.muted')).copyOption(CopyOptions.LocalDevice) }
     Button(this.node.status==='sent' ? $r('app.string.answer_sent') : this.node.label || this.node.text || $r('app.string.send'))
       .enabled(this.node.enabled).onClick(()=>{ if(this.node.url) this.openLink(this.node.url); else if(this.node.send || this.node.calling) this.send(this.node.id); else this.change(this.node.id,true); })
     if (this.node.status==='failed' || this.node.error) { Text($r('app.string.operation_failed')).fontSize(12).fontColor($r('app.color.danger')) }
@@ -211,16 +212,20 @@ struct AnswerNode {
         Text(this.node.label).fontSize(13*this.textScale).fontColor($r('app.color.muted'))
         Text(this.node.text).fontSize(25*this.textScale).fontWeight(FontWeight.Bold).fontColor(this.role())
       } else if (this.node.kind==='markdown') {
-        Text() {
-          ForEach(messageSpans(this.node.text,true),(span:MessageSpan)=>{
-            Span(span.text).fontWeight(span.bold?FontWeight.Bold:FontWeight.Normal)
-              .decoration({type:span.url?TextDecorationType.Underline:TextDecorationType.None}).onClick(()=>{ if(span.url) this.openLink(span.url); })
-          })
-        }.fontSize(16*this.textScale).fontColor(this.role()).copyOption(CopyOptions.InApp)
+        ClickableMessageText({
+          spans: messageSpans(this.node.text, true),
+          fontSize: 16 * this.textScale,
+          lineHeight: 24 * this.textScale,
+          baseColor: this.role(),
+          baseWeight: FontWeight.Normal,
+          fillWidth: true,
+          images: this.images,
+          openLink: this.openLink,
+        })
       } else {
         Text(this.node.text || this.node.label).fontSize((this.node.kind==='heading'?19:16)*this.textScale)
           .fontWeight(this.node.kind==='heading'?FontWeight.Bold:FontWeight.Normal).fontFamily(this.node.kind==='code'?'monospace':'sans-serif')
-          .fontColor(this.role()).copyOption(CopyOptions.InApp)
+          .fontColor(this.role()).copyOption(CopyOptions.LocalDevice)
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }

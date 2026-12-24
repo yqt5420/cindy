@@ -2,13 +2,66 @@ import { publishGroupInvite, shareBaseUrl } from './protocol.generated';
 import { request } from './platform';
 import { feedbackError } from './interfaceFeedback';
 import util from '@ohos.util';
-import { botGroupQuoteFromMessage, buildBotGroupQuoteCard, chatGroupMemberName, isMobilePlatform, DEVICE_LINK_MEDIA_FETCH_CHANNEL, parseAttachmentOssRef } from './protocol.generated';
+import { botGroupQuoteFromMessage, buildBotGroupQuoteCard, chatGroupMemberName, isMobilePlatform, DEVICE_LINK_MEDIA_FETCH_CHANNEL, parseAttachmentOssRef, computeBotGroupSlowmodeCooldownMs, normalizeBotGroupSlowmodeSeconds } from './protocol.generated';
 import { prefersInline } from './messageAttachments';
 import { chatId } from './groupChats';
 import { serverMessage } from './companionTimeline';
 
 export class RoomActions {
-  constructor(roster) { this.roster = roster; this.app = roster.app; this.sends = new Map(); this.images = Promise.resolve(); }
+  constructor(roster) { this.roster = roster; this.app = roster.app; this.sends = new Map(); this.images = Promise.resolve(); this.slowmodeBuckets = new Map(); }
+  slowmodeKey(roomId, scope) { return `${roomId}:${scope}`; }
+  slowmodeScope(room, profile) {
+    return !room?.thread && profile?.chatMode === 'topic' ? 'topic_post' : 'message';
+  }
+  slowmodeIntervalSeconds(room, profile) {
+    if (!room || !profile || room.host) return 0;
+    const scope = this.slowmodeScope(room, profile);
+    return normalizeBotGroupSlowmodeSeconds(scope === 'topic_post' ? profile.topicPostSlowmodeSeconds : profile.slowmodeSeconds);
+  }
+  slowmodeRemainingMs(room, now = Date.now()) {
+    if (!room?.group || room.host) return 0;
+    const profile = this.roster.groupProfile(room);
+    if (!profile || profile.managerRole) return 0;
+    const interval = this.slowmodeIntervalSeconds(room, profile);
+    if (interval <= 0) return 0;
+    const scope = this.slowmodeScope(room, profile);
+    const bucket = this.slowmodeBuckets.get(this.slowmodeKey(room.id, scope));
+    if (!bucket) return 0;
+    return computeBotGroupSlowmodeCooldownMs({
+      intervalSeconds: interval,
+      lastSentAt: bucket.lastSentAt,
+      serverRetryAt: bucket.serverRetryAt,
+      now,
+    });
+  }
+  recordSlowmodeSent(roomId, scope, sentAt = Date.now()) {
+    if (!roomId || !Number.isFinite(sentAt)) return;
+    const key = this.slowmodeKey(roomId, scope);
+    const prev = this.slowmodeBuckets.get(key) || {};
+    this.slowmodeBuckets.set(key, { ...prev, lastSentAt: Math.max(prev.lastSentAt || 0, sentAt) });
+  }
+  recordSlowmodeLimit(roomId, scope, retryAt) {
+    if (!roomId || !Number.isFinite(retryAt) || retryAt <= 0) return;
+    const key = this.slowmodeKey(roomId, scope);
+    const prev = this.slowmodeBuckets.get(key) || {};
+    this.slowmodeBuckets.set(key, { ...prev, serverRetryAt: Math.max(prev.serverRetryAt || 0, retryAt) });
+  }
+  async lockTopic(room, messageId, locked) {
+    this.current(room);
+    if (room.host || !chatId(room.id) || !chatId(messageId)) throw feedbackError('action_unavailable');
+    const p = this.roster.groupProfile(room);
+    if (!p?.supportsTopicLock || !p.managerRole) throw feedbackError('action_unavailable');
+    await this.roster.api(
+      '/conversations/' + room.id + '/messages/' + messageId + '/lock',
+      { operationId: util.generateRandomUUID(true), locked: !!locked },
+      'PATCH',
+      p.managerId,
+    );
+    this.current(room);
+    const cached = room.messages?.get(messageId);
+    if (cached) cached.locked = !!locked;
+    await this.roster.readRoom();
+  }
   current(room) {
     if (!room || this.app.companions !== this.roster || this.roster.open !== room) throw feedbackError('room_switched');
   }
@@ -90,14 +143,17 @@ export class RoomActions {
       const key = JSON.stringify([message, id]);
       const hit = cache.get(key);
       if (!refresh && hit?.until > Date.now()) {
+        cache.delete(key);
+        cache.set(key, hit);
         if (hit.metadata) this.rememberMetadata(room, message, id, hit.metadata);
         return hit.url;
       }
       const file = await this.media(room, message, id, true, refresh);
       const url = file.mimeType?.startsWith('image/') ? file.url : '';
       const metadata = room.host ? undefined : { name: file.name, mimeType: file.mimeType, size: file.size };
+      cache.delete(key);
       cache.set(key, { url, metadata, until: Math.min(file.until ?? Infinity, Date.now() + 60000) });
-      if (cache.size > 20) cache.delete(cache.keys().next().value);
+      if (cache.size > 64) cache.delete(cache.keys().next().value);
       return visible() ? url : '';
     };
     return this.images = this.images.then(read, read).catch(() => '');
@@ -156,17 +212,25 @@ export class RoomActions {
       await this.app.cache.write(key, pending);
     }
     this.writable(room);
+    const slowScope = this.slowmodeScope(room, profile);
     try {
       if (room.host) await this.app.home.peers.get(room.host).groupSend(room.id, pending.body);
       else await this.roster.api('/conversations/' + room.id + '/messages', pending.body);
     } catch (error) {
       if (this.app.companions !== this.roster) throw error;
-      const definitive = [400, 403, 404, 409, 413, 422].includes(error.httpStatus);
+      if (error?.httpStatus === 429 || /SLOWMODE_LIMITED/i.test(String(error?.code || error?.message || ''))) {
+        const retryMs = Number(error?.retryAfterMs) || Number(error?.body?.retryAfterMs) || (this.slowmodeIntervalSeconds(room, profile) * 1000);
+        if (retryMs > 0) this.recordSlowmodeLimit(room.id, slowScope, Date.now() + retryMs);
+      }
+      const definitive = [400, 403, 404, 409, 413, 422, 429].includes(error.httpStatus);
       if (definitive) await this.app.cache.write(key, null);
       if (this.sameScope(room)) this.app.show({ cloudPending: definitive ? undefined : pending });
       throw error;
     }
     if (this.app.companions !== this.roster) return;
+    if (!room.host && this.slowmodeIntervalSeconds(room, profile) > 0) {
+      this.recordSlowmodeSent(room.id, slowScope, Date.now());
+    }
     await this.app.cache.write(key, null);
     if (this.sameScope(room)) {
       this.roster.open.draft = undefined;
@@ -189,23 +253,75 @@ export class RoomActions {
   groupChoices(room, memberId) {
     this.current(room);
     const p = this.roster.groupProfile(room);
-    if (room.host || !room.group || !p?.writable || room.thread) return [];
+    if (!room.group || !p || room.thread) return [];
+    if (room.host) {
+      if (!p.writable || !this.app.available(room.host)) return [];
+      if (!memberId) return ['rename', 'replyMode', 'speakingMode', 'inviteBots', 'delete'];
+      const member = p.members.find(m => m.id === memberId);
+      if (!member || p.members.length <= 2) return [];
+      return ['remove'];
+    }
+    const dissolved = !!p.dissolvedAt;
+    const archived = !!p.archived;
+    const active = !!p.writable && !archived && !dissolved;
+    const isManager = !!p.managerId && !dissolved;
+    const isOwner = p.managerRole === 'owner' && !dissolved;
     if (!memberId) {
-      return [
-        ...(p.managerId ? ['rename', 'topic', 'description', ...(p.supportsGroupAssistant ? ['assistant'] : [])] : []),
-        ...(p.self ? ['avatar'] : []),
-        ...(p.managerId || p.allowInvites ? ['invite'] : []),
-      ];
+      const list = [];
+      if (active) {
+        if (isManager) {
+          list.push('rename', 'topic', 'description', 'editProfile', 'replyMode');
+          if (!p.singleSpeaker) list.push('speakingMode');
+          if (p.supportsGroupAssistant) list.push('assistant');
+          if (p.supportsMemberInvites) list.push('allowMemberInvites');
+          if (p.supportsMemberMentionAll) list.push('allowMemberMentionAll');
+          if (p.supportsMentionAudiences && isOwner) list.push('allowMentionAllBots');
+          list.push('archive');
+        }
+        if (p.self) {
+          list.push('nickname', 'avatar');
+          if (p.supportsNotificationSettings) list.push('notifications');
+          if (Array.isArray(p.assistantComputers) && p.assistantComputers.length) list.push('assistantDevice');
+          if (p.supportsPersonalMentionHistory) list.push('mentions');
+        }
+        if (p.canInvite || isManager || p.allowInvites) list.push('invite');
+        if (p.self) list.push('inviteBots');
+      } else if (archived && !dissolved && isManager) {
+        list.push('unarchive');
+      }
+      if (isOwner && p.supportsDissolve) list.push('dissolve');
+      if (p.supportsListRemoval) list.push('hide');
+      if (p.canLeave && p.supportsGroupLeave && !dissolved) list.push('leave');
+      return list;
     }
     const member = p.members.find(m => m.id === memberId);
-    if (!p.managerId || !member || member.id === p.self || member.id === p.managerId || member.assistant || member.role === 'owner') return [];
-    return [member.role === 'admin' ? 'demote' : 'promote', 'remove',
-      ...(p.managerRole === 'owner' && member.kind === 'human' ? ['transfer'] : [])];
+    if (!member || dissolved) return [];
+    const ownBot = member.kind === 'bot' && member.owned === true && !member.assistant;
+    const out = [];
+    if (active && ownBot) {
+      out.push('botAccess', 'removeOwnBot');
+    }
+    if (active && isManager && member.id !== p.self && member.id !== p.managerId && !member.assistant && member.role !== 'owner') {
+      if (member.kind === 'human') out.push(member.role === 'admin' ? 'demote' : 'promote');
+      if (!ownBot) out.push('remove');
+      if (isOwner && member.kind === 'human') out.push('transfer');
+    }
+    return out;
   }
   inviteCandidates(room) {
-    return this.groupChoices(room).includes('invite') ? this.roster.actors.filter(m =>
-      !m.disabled && m.kind === 'bot' && !this.roster.groupProfile(room).members.some(member => member.id === m.id))
-      .map(m => ({ id:m.id, title:m.name })) : [];
+    this.current(room);
+    const p = this.roster.groupProfile(room);
+    if (!room.group || !p?.writable) return [];
+    if (room.host) {
+      const bots = this.app.home.peers.get(room.host)?.bots?.rows || [];
+      const existing = new Set(p.members.map(m => m.id));
+      return bots.filter(b => b?.id && !existing.has(b.id)).map(b => ({ id: b.id, title: b.title || b.id }));
+    }
+    const choices = this.groupChoices(room);
+    if (!choices.includes('invite') && !choices.includes('inviteBots')) return [];
+    return this.roster.actors.filter(m =>
+      !m.disabled && m.kind === 'bot' && !p.members.some(member => member.id === m.id))
+      .map(m => ({ id: m.id, title: m.name }));
   }
   async invitation(room) {
     const actor = () => {
@@ -214,6 +330,10 @@ export class RoomActions {
       return profile.managerId || profile.self;
     };
     const issuer = actor();
+    const profile = this.roster.groupProfile(room);
+    if (profile?.publicAddress) {
+      return shareBaseUrl.replace(/\/+$/, '') + '/g/' + profile.publicAddress;
+    }
     const check = () => { if (!issuer || actor() !== issuer) throw feedbackError('room_switched'); };
     if (!room.inviteRequest || room.inviteRequest.actor !== issuer)
       room.inviteRequest = { actor:issuer, id:util.generateRandomUUID(true) };
@@ -249,6 +369,43 @@ export class RoomActions {
     this.current(room);
     room.lastInviteToken = undefined;
   }
+  async mentions(room, before = '') {
+    this.current(room);
+    if (!room.group || room.host) return { mentions: [], hasMore: false };
+    const profile = this.roster.groupProfile(room);
+    const scope = profile?.supportsPersonalMentionHistory ? '&scope=personal-history' : '';
+    const cursor = before ? '&before=' + encodeURIComponent(before) : '';
+    const page = await this.roster.api('/conversations/' + room.id + '/mentions?limit=50' + scope + cursor);
+    this.current(room);
+    const list = Array.isArray(page?.messages) ? page.messages : [];
+    const mentions = list.map(message => {
+      const blocks = Array.isArray(message?.content) ? message.content : [];
+      const text = blocks.map(b => b?.text || b?.fallback || b?.caption || '').filter(Boolean).join('\n').trim();
+      const replyBlocks = Array.isArray(message?.reply?.content) ? message.reply.content : [];
+      const replyText = replyBlocks.map(b => b?.text || b?.fallback || b?.caption || '').filter(Boolean).join('\n').trim();
+      return {
+        messageId: String(message?.id || ''),
+        sequence: String(message?.seq || ''),
+        threadRootId: message?.threadRootId || '',
+        authorName: String(message?.author?.name || ''),
+        text,
+        createdAt: String(message?.createdAt || ''),
+        answered: !!replyText,
+        replyText,
+      };
+    }).filter(m => !!m.messageId);
+    return { mentions, hasMore: page?.hasMore === true };
+  }
+  async markMentionsRead(room, messageIds) {
+    this.current(room);
+    if (!room.group || room.host || !Array.isArray(messageIds) || !messageIds.length) return;
+    const ids = messageIds.filter(id => chatId(id));
+    if (!ids.length) return;
+    await this.roster.api('/conversations/' + room.id + '/mentions/read', {
+      operationId: util.generateRandomUUID(true),
+      messageIds: ids,
+    }, 'POST');
+  }
   async pickGroupAvatar(room) {
     this.current(room);
     if (!this.groupChoices(room).includes('avatar') || !this.app.native?.pickFile || !this.app.native?.uploadPublicAvatar) {
@@ -267,31 +424,159 @@ export class RoomActions {
     await this.manage(room, 'avatar', '', publicUrl);
     return true;
   }
-  async manage(room, action, memberId, value) {
-    const top = ['rename', 'topic', 'description', 'assistant', 'avatar', 'invite'].includes(action);
-    if (!this.groupChoices(room, top ? undefined : memberId).includes(action) || room.managing) throw feedbackError('action_unavailable');
+  async manageHostGroup(room, action, memberId, value) {
+    const peer = this.app.home.peers.get(room.host);
     const p = this.roster.groupProfile(room);
+    if (!peer?.groupAction || !p || !this.app.available(room.host) || room.managing) throw feedbackError('action_unavailable');
+    room.managing = true;
+    try {
+      if (action === 'rename') {
+        if (!value?.trim()) throw feedbackError('action_unavailable');
+        await peer.groupAction(room.id, 'update', { name: value.trim() });
+      } else if (action === 'replyMode') {
+        if (!['all', 'mentioned'].includes(value)) throw feedbackError('action_unavailable');
+        await peer.groupAction(room.id, 'update', { replyMode: value });
+      } else if (action === 'speakingMode') {
+        if (!['auto', 'sequential'].includes(value)) throw feedbackError('action_unavailable');
+        await peer.groupAction(room.id, 'update', { speakingMode: value });
+      } else if (action === 'invite') {
+        const ids = [...p.members.map(m => m.id), memberId].filter(Boolean);
+        await peer.groupAction(room.id, 'set-members', { botIds: [...new Set(ids)] });
+      } else if (action === 'remove') {
+        const ids = p.members.map(m => m.id).filter(id => id !== memberId);
+        if (ids.length < 2) throw feedbackError('action_unavailable');
+        await peer.groupAction(room.id, 'set-members', { botIds: ids });
+      } else if (action === 'delete') {
+        await peer.groupAction(room.id, 'delete', {});
+        this.current(room);
+        this.roster.close();
+        await peer.groups?.refresh();
+        return;
+      } else {
+        throw feedbackError('action_unavailable');
+      }
+      this.current(room);
+      await this.roster.readRoom();
+      peer.groups?.refresh();
+    } finally {
+      room.managing = false;
+    }
+  }
+  async manage(room, action, memberId, value) {
+    this.current(room);
+    if (room.host) return this.manageHostGroup(room, action, memberId, value);
+    const topActions = ['rename', 'topic', 'description', 'editProfile', 'assistant', 'avatar', 'nickname',
+      'notifications', 'assistantDevice', 'allowMemberInvites', 'allowMemberMentionAll', 'allowMentionAllBots',
+      'replyMode', 'speakingMode', 'archive', 'unarchive', 'hide', 'leave', 'dissolve', 'invite'];
+    const isTop = topActions.includes(action);
+    const choices = this.groupChoices(room, isTop ? undefined : memberId);
+    const allowed = choices.includes(action) || (action === 'invite' && choices.includes('inviteBots'));
+    if (!allowed || room.managing) throw feedbackError('action_unavailable');
+    const p = this.roster.groupProfile(room);
+    if (action === 'hide') {
+      room.managing = true;
+      try {
+        await this.roster.groups.personal.setHidden(
+          (path, method, body) => this.roster.api(path, body, method),
+          room.id,
+          true,
+          util.generateRandomUUID(true),
+        );
+        this.current(room);
+        this.roster.unpinGroup(room.id);
+        this.roster.close();
+        this.roster.publish();
+      } finally { room.managing = false; }
+      return;
+    }
     let path = '/conversations/' + room.id, method = 'POST', body;
     let actorHeader = p.managerId;
+    let closeAfter = false;
+    const requireRevision = () => {
+      if (!Number.isSafeInteger(p.revision) || p.revision < 1) throw feedbackError('action_unavailable');
+      return p.revision;
+    };
     if (action === 'rename') {
-      if (!value?.trim() || !Number.isSafeInteger(p.revision) || p.revision < 1) throw feedbackError('action_unavailable');
-      body = { expectedRevision:p.revision, name:value.trim() }; method = 'PATCH';
+      if (!value?.trim()) throw feedbackError('action_unavailable');
+      body = { expectedRevision: requireRevision(), name: value.trim() }; method = 'PATCH';
     } else if (action === 'topic') {
-      if (!Number.isSafeInteger(p.revision) || p.revision < 1) throw feedbackError('action_unavailable');
-      body = { expectedRevision:p.revision, topic:String(value || '').trim() }; method = 'PATCH';
+      body = { expectedRevision: requireRevision(), topic: String(value || '').trim() }; method = 'PATCH';
     } else if (action === 'description') {
-      if (!Number.isSafeInteger(p.revision) || p.revision < 1) throw feedbackError('action_unavailable');
-      body = { expectedRevision:p.revision, description:String(value || '').trim() }; method = 'PATCH';
+      body = { expectedRevision: requireRevision(), description: String(value || '').trim() }; method = 'PATCH';
+    } else if (action === 'editProfile') {
+      let parsed = {};
+      try { parsed = JSON.parse(String(value || '{}')); } catch { throw feedbackError('action_unavailable'); }
+      body = { expectedRevision: requireRevision() };
+      if (typeof parsed.name === 'string' && parsed.name.trim()) body.name = parsed.name.trim();
+      if (typeof parsed.topic === 'string') body.topic = parsed.topic;
+      if (typeof parsed.description === 'string') body.description = parsed.description;
+      if (Object.keys(body).length <= 1) return;
+      method = 'PATCH';
     } else if (action === 'assistant') {
-      if (!Number.isSafeInteger(p.revision) || p.revision < 1) throw feedbackError('action_unavailable');
-      body = { expectedRevision:p.revision, assistant: value === 'true' }; method = 'PATCH';
+      body = { expectedRevision: requireRevision(), assistant: value === 'true' }; method = 'PATCH';
+    } else if (action === 'allowMemberInvites') {
+      body = { expectedRevision: requireRevision(), allowMemberInvites: value === 'true' }; method = 'PATCH';
+    } else if (action === 'allowMemberMentionAll') {
+      body = { expectedRevision: requireRevision(), allowMemberMentionAll: value === 'true' }; method = 'PATCH';
+    } else if (action === 'allowMentionAllBots') {
+      body = { expectedRevision: requireRevision(), allowMentionAllBots: value === 'true' }; method = 'PATCH';
+    } else if (action === 'replyMode') {
+      if (!['all', 'mentioned'].includes(value)) throw feedbackError('action_unavailable');
+      body = { expectedRevision: requireRevision(), responseMode: value }; method = 'PATCH';
+    } else if (action === 'speakingMode') {
+      if (!['auto', 'sequential'].includes(value)) throw feedbackError('action_unavailable');
+      body = { expectedRevision: requireRevision(), speakingMode: value }; method = 'PATCH';
+    } else if (action === 'archive' || action === 'unarchive') {
+      body = { expectedRevision: requireRevision(), archived: action === 'archive' }; method = 'PATCH';
+      if (action === 'archive') closeAfter = true;
     } else if (action === 'avatar') {
       path += '/nickname';
       actorHeader = undefined;
       body = { actorId: memberId || p.self, avatar: value ? String(value) : null };
+    } else if (action === 'nickname') {
+      path += '/nickname';
+      actorHeader = undefined;
+      const trimmed = String(value || '').trim();
+      body = { actorId: memberId || p.self, nickname: trimmed || null };
+    } else if (action === 'notifications') {
+      if (!['all', 'mentions', 'none'].includes(value)) throw feedbackError('action_unavailable');
+      path += '/read';
+      actorHeader = undefined;
+      body = { readSeq: '0', notificationMode: value };
+    } else if (action === 'assistantDevice') {
+      if (!value) throw feedbackError('action_unavailable');
+      path += '/assistant-device';
+      actorHeader = undefined;
+      body = { deviceId: String(value) };
+    } else if (action === 'botAccess') {
+      if (!chatId(memberId) || !['none', 'chat', 'tools'].includes(value)) throw feedbackError('action_unavailable');
+      const bot = p.members.find(m => m.id === memberId);
+      const rev = Number.isSafeInteger(bot?.accessRevision) && bot.accessRevision >= 1 ? bot.accessRevision : requireRevision();
+      path += '/bot-access';
+      actorHeader = undefined;
+      body = { actorId: memberId, access: value, expectedRevision: rev };
+    } else if (action === 'removeOwnBot') {
+      if (!chatId(memberId)) throw feedbackError('action_unavailable');
+      path += '/members';
+      actorHeader = memberId;
+      body = { actorId: memberId, action: 'leave' };
+    } else if (action === 'leave') {
+      if (!chatId(p.self)) throw feedbackError('action_unavailable');
+      path += '/members';
+      actorHeader = undefined;
+      body = { actorId: p.self, action: 'leave' };
+      closeAfter = true;
+    } else if (action === 'dissolve') {
+      const owner = p.members.find(m => m.role === 'owner' && (m.id === p.self || m.owned));
+      if (!owner) throw feedbackError('action_unavailable');
+      path += '/dissolve';
+      actorHeader = owner.id;
+      body = { expectedRevision: requireRevision() };
+      closeAfter = true;
     } else {
       if (!chatId(memberId) || (action === 'invite' && !this.inviteCandidates(room).some(m => m.id === memberId))) throw feedbackError('action_unavailable');
       path += action === 'transfer' ? '/transfer' : '/members';
+      if (action === 'invite' && !p.managerId) actorHeader = undefined;
       body = { actorId:memberId };
       if (action !== 'transfer') body.action = ['demote','promote'].includes(action) ? 'role' : action;
       if (body.action === 'role') body.role = action === 'promote' ? 'admin' : 'member';
@@ -303,6 +588,14 @@ export class RoomActions {
       await this.roster.api(path, room.manageRetry.payload, method, actorHeader);
       this.current(room);
       room.manageRetry = undefined;
+      if (closeAfter) {
+        this.roster.unpinGroup(room.id);
+        this.roster.groups.rows.delete(room.id);
+        this.roster.close();
+        this.roster.publish();
+        this.roster.refresh().catch(() => {});
+        return;
+      }
       const row = this.roster.groups.rows.get(room.id);
       if (row) row.revision = undefined;
       if (this.roster.flight) await this.roster.flight;

@@ -76,7 +76,7 @@ export class TaskTimeline {
         ...(ref.parentToolUseId ? {parentTool:ref.parentToolUseId,agentRange:true,agentModel:ref.model} : {}),
         rangeLines: ref.lines, rangeLiveIds: ref.liveMessageIds, rangeRows: rows, rangeReady: detail?.complete === true && detail.revision === ref.revision, rangeError: !!detail?.error });
     }
-    ws.show({ messages, hasOlder: snap.hasMore });
+    ws.show({ messages, hasOlder: snap.hasMore, loadingHistory: false });
     Promise.resolve().then(() => this.syncExpanded());
   }
 

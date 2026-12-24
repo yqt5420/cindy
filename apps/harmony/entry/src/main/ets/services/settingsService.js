@@ -1,5 +1,5 @@
 import { accountUrl, request } from './platform';
-import { openControllerLink } from './controllerLink';
+import { controllerCapabilitiesFor, getControllerAppVersion, openControllerLink } from './controllerLink';
 import { feedbackError } from './interfaceFeedback';
 import { managementText } from './homeManagement';
 import {
@@ -284,13 +284,20 @@ export class SettingsService {
 
   diagnosticSummary() {
     const app = this.app;
+    const caps = controllerCapabilitiesFor(app.state.device || '');
+    const logs = Array.isArray(app.diagnosticLogs) && app.diagnosticLogs.length
+      ? app.diagnosticLogs.slice(-40).join('\n')
+      : '暂无异常日志';
     return [
+      { label: 'App Version', value: getControllerAppVersion() },
       { label: 'Account ID', value: app.session?.id || '—' },
       { label: 'Relay', value: app.state.relay || 'offline' },
       { label: 'Device Name', value: app.state.selfName || 'Cindy HarmonyOS' },
       { label: 'Online Computers', value: String(this.onlineHosts().length) },
+      { label: 'Capabilities', value: `${caps.length} (${caps.join(', ')})` },
       { label: 'Locale', value: app.locale || 'zh-CN' },
       { label: 'Account API', value: accountUrl },
+      { label: 'Recent Logs (点击复制)', value: logs },
     ];
   }
 

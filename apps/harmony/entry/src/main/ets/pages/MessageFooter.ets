@@ -1,7 +1,8 @@
-import { LengthMetrics } from '@kit.ArkUI';
 import { CompanionMessageActions, MessageActionGlyph, MessageCopyButton } from './CompanionMessageActions';
+import { hapticLight } from './Motion';
 import { shareMessageImage } from './ShareMessage';
 import { pasteboard } from '@kit.BasicServicesKit';
+import { subscribeMinuteClock } from '../services/sharedClock';
 import { Row as Message, UsagePart } from '../services/workspace';
 
 @Component
@@ -23,18 +24,41 @@ export struct MessageFooter {
   reply: () => void = () => {};
   fork: (task: string, id: string) => void = () => {};
   @State private now: number = Date.now();
-  private timer: number = -1;
+  private stopClock: () => void = () => {};
 
   private updateClock(visible: boolean): void {
-    clearInterval(this.timer);
-    if (!visible) return;
-    this.now = Date.now();
-    if (!this.companion && this.now - Date.parse(this.row.createdAt || '') < 86400000) {
-      this.timer = setInterval(() => { this.now = Date.now(); }, 60000);
-    }
+    this.stopClock();
+    this.stopClock = () => {};
+    if (!visible || this.companion || !this.row.createdAt) return;
+    const created = Date.parse(this.row.createdAt);
+    if (!Number.isFinite(created)) return;
+    const current = Date.now();
+    if (current - created >= 86400000) return;
+    if (Math.abs(current - this.now) >= 60000) this.now = current;
+    this.stopClock = subscribeMinuteClock((now: number) => {
+      if (now - created >= 86400000) {
+        this.stopClock();
+        this.stopClock = () => {};
+      }
+      this.now = now;
+    });
   }
 
-  aboutToDisappear(): void { clearInterval(this.timer); }
+  aboutToDisappear(): void {
+    this.stopClock();
+    this.stopClock = () => {};
+  }
+
+  private formatFullTime(raw: string): string {
+    const date = new Date(raw);
+    const time = date.getTime();
+    if (!Number.isFinite(time)) return '';
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    const hh = String(date.getHours()).padStart(2, '0');
+    const mm = String(date.getMinutes()).padStart(2, '0');
+    return date.getFullYear().toString() + '-' + m + '-' + d + ' ' + hh + ':' + mm;
+  }
 
   private timeLabel(): ResourceStr {
     const date = new Date(this.row.createdAt || '');
@@ -65,6 +89,7 @@ export struct MessageFooter {
     if (!value) return;
     try {
       await pasteboard.getSystemPasteboard().setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, value));
+      hapticLight();
       this.getUIContext().getPromptAction().showToast({ message: $r('app.string.copied') });
     } catch { this.getUIContext().getPromptAction().showToast({ message: $r('app.string.copy_failed') }); }
   }
@@ -81,7 +106,7 @@ export struct MessageFooter {
   time() {
     if (this.row.createdAt && Number.isFinite(Date.parse(this.row.createdAt))) {
       Text(this.timeLabel()).id('message-time').fontSize(12 * this.uiScale).lineHeight(24 * this.uiScale).maxLines(1).fontColor($r('app.color.faint'))
-        .accessibilityDescription(new Date(this.row.createdAt).toLocaleString(this.interfaceLocale))
+        .accessibilityDescription(this.formatFullTime(this.row.createdAt))
     }
   }
 
@@ -122,7 +147,7 @@ export struct MessageFooter {
         MenuItem({ content:$r('app.string.session_delete_message') }).id('delete-message').onClick(() => this.manage('delete'))
       }
       if (this.row.createdAt && Number.isFinite(Date.parse(this.row.createdAt))) {
-        MenuItem({ content: new Date(this.row.createdAt).toLocaleString(this.interfaceLocale) }).enabled(false)
+        MenuItem({ content: this.formatFullTime(this.row.createdAt) }).enabled(false)
       }
     }
   }
@@ -134,12 +159,9 @@ export struct MessageFooter {
           showReply: !!this.task && !!this.row.clientId && !this.editing, showMore: !!((this.row.clientId && this.task) || this.row.createdAt),
           reply: this.reply }) { this.menu() }
       }.id('message-actions-' + this.row.id).width('100%').margin({ top: 4 })
-        .padding({ left: this.row.role === 'assistant' ? 38 : 0 })
         .justifyContent(this.row.role === 'user' ? FlexAlign.End : FlexAlign.Start)
     } else {
-      Flex({ direction: FlexDirection.Row, wrap: FlexWrap.Wrap,
-        justifyContent: this.row.role === 'user' ? FlexAlign.End : FlexAlign.Start, alignItems: ItemAlign.Center,
-        space: { main: LengthMetrics.vp(2), cross: LengthMetrics.vp(2) } }) {
+      Row({ space: 2 }) {
         if (this.row.role === 'user') { this.time() }
         if (this.text()) { MessageCopyButton({ text: this.text() }) }
         this.icon($r('app.media.message_share'), $r('app.string.message_share'), 'message-share', () => this.selectShare())
@@ -159,8 +181,11 @@ export struct MessageFooter {
         if (this.row.usage) {
           Text(this.usageLabel()).id('message-usage')
             .fontSize(12 * this.uiScale).lineHeight(24 * this.uiScale).fontColor($r('app.color.faint'))
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
         }
-      }.id('message-actions-' + this.row.id).width('100%')
+      }.id('message-actions-' + this.row.id).width('100%').margin({ top: 2 })
+        .justifyContent(this.row.role === 'user' ? FlexAlign.End : FlexAlign.Start)
+        .alignItems(VerticalAlign.Center)
         .onVisibleAreaChange([0], (visible: boolean, ratio: number) => this.updateClock(visible && ratio > 0))
     }
   }

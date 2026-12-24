@@ -506,7 +506,7 @@ export struct VoiceSettingsSheet {
                 }.width('100%').padding({ top: 6, bottom: 6 })
               }
             }, (term: VoiceTerm) => term.key + ':' + term.aliases.join(','))
-          }.layoutWeight(1).width('100%').id('settings-dictionary-list')
+          }.layoutWeight(1).width('100%').id('voice-dictionary-list').edgeEffect(EdgeEffect.Spring)
         }
       }
     }.width('100%').height('100%').padding(16)
@@ -675,7 +675,7 @@ export struct ProviderSharesSheet {
             Text(this.pickDeviceName).fontSize(13 * this.uiScale).fontColor($r('app.color.muted')).width('100%')
             if (this.createdLink) {
               Text(this.createdLink).fontSize(13 * this.uiScale).fontFamily('monospace').fontColor($r('app.color.ink'))
-                .copyOption(CopyOptions.InApp).width('100%').padding(10).backgroundColor($r('app.color.chip')).borderRadius(8)
+                .copyOption(CopyOptions.LocalDevice).width('100%').padding(10).backgroundColor($r('app.color.chip')).borderRadius(8)
             }
             if (this.busy && !this.providers.length) {
               LoadingProgress().width(24).height(24)

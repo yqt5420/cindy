@@ -1,4 +1,4 @@
-import { botGroupMemberMentionLabels, botGroupMentionDisplayName, botGroupMentionMember,
+import { botGroupMemberMentionLabels, botGroupMentionDisplayName, botGroupMentionMember, botGroupMentionTone,
   LEGACY_BOT_GROUP_ALL_BOTS_LABELS, managementMessages, splitMobileBotGroupMentionSegments } from './protocol.generated';
 import { managementText } from './homeManagement';
 import { roomMemberView } from './roomMentions';
@@ -13,7 +13,8 @@ function displayRoster(members = emptyMembers) {
   let roster = rosters.get(members);
   if (!roster) {
     const views = members.map(roomMemberView);
-    roster = { members: views, allLabels, allBotsLabels,
+    const selfMemberId = members.find(m => m?.isSelf)?.id;
+    roster = { members: views, selfMemberId, allLabels, allBotsLabels,
       labels: [...new Set([...allLabels, ...allBotsLabels, ...views.flatMap(botGroupMemberMentionLabels)])] };
     rosters.set(members, roster);
   }
@@ -35,9 +36,12 @@ function mentionSpans(runs, context) {
     const end = start + segment.text.length;
     const mention = segment.mention && !ranges.some(r => (r.run.code || r.run.url) && r.start < end && r.end > start);
     const memberId = mention ? botGroupMentionMember(segment.text, context)?.botId : undefined;
+    const mentionTone = mention
+      ? botGroupMentionTone(segment.text, context.mentions, context.allLabels, context.allBotsLabels, memberId, context.selfMemberId)
+      : undefined;
     while (index < ranges.length && ranges[index].start < end) {
       const r = ranges[index];
-      parts.push({ ...r.run, text: text.slice(Math.max(r.start, start), Math.min(r.end, end)), mention, memberId });
+      parts.push({ ...r.run, text: text.slice(Math.max(r.start, start), Math.min(r.end, end)), mention, memberId, ...(mentionTone ? { mentionTone } : {}) });
       if (r.end > end) break;
       index++;
     }
@@ -58,8 +62,9 @@ export function roomMessageBlocks(row, members, serverBacked) {
   }
   return messageBlocks(row.title).map(block => {
     if (!block.text.includes('@') || block.kind === 'code') return block;
+    if (block.cellInlines) return { ...block, cellSpans: block.cellInlines.map(cells => cells.map(cell => mentionSpans(cell, context))) };
     if (block.rows) return { ...block, cellSpans: block.rows.map(cells => cells.map(cell => mentionSpans(messageSpans(cell), context))) };
-    return { ...block, spans: mentionSpans(messageSpans(block.text), context) };
+    return { ...block, spans: mentionSpans(block.inlines || messageSpans(block.text), context) };
   });
 }
 

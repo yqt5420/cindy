@@ -6,6 +6,7 @@ export async function openCache(context) {
   });
   await db.executeSql('CREATE TABLE IF NOT EXISTS entries (account TEXT, host TEXT, task TEXT, name TEXT, part INTEGER, body TEXT, PRIMARY KEY(account,host,task,name,part))');
   await db.executeSql("CREATE INDEX IF NOT EXISTS companion_avatar_cache ON entries(account, host, task) WHERE name='companion-avatar'");
+  await db.executeSql("CREATE INDEX IF NOT EXISTS task_history_cache ON entries(account, host, task) WHERE name='history'");
   let previous = Promise.resolve();
   function enqueue(action) {
     const result = previous.then(action);
@@ -51,6 +52,17 @@ export async function openCache(context) {
                 SELECT account,host,task, SUM(COUNT(*)) OVER (ORDER BY MAX(rowid) DESC) AS cumulative
                 FROM entries WHERE name='companion-avatar' GROUP BY account,host,task
               ) WHERE cumulative > 2048
+            )`);
+          } else if (key[3] === 'history' && json) {
+            // Keep at most 80 recent tasks and 3,072 chunks (~48 MiB) of cached message
+            // history per account without evicting drafts, outboxes, or the active task.
+            await db.executeSql(`DELETE FROM entries WHERE name='history' AND (account,host,task) IN (
+              SELECT account,host,task FROM (
+                SELECT account,host,task,
+                  ROW_NUMBER() OVER (PARTITION BY account ORDER BY MAX(rowid) DESC) AS rank,
+                  SUM(COUNT(*)) OVER (PARTITION BY account ORDER BY MAX(rowid) DESC) AS cumulative
+                FROM entries WHERE name='history' GROUP BY account,host,task
+              ) WHERE rank > 1 AND (rank > 80 OR cumulative > 3072)
             )`);
           }
           db.commit();

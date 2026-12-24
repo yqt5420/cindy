@@ -12,6 +12,12 @@ export class MessageScrollPosition {
     this.following = true; this.away = false; this.unread = false;
   }
 
+  reset(): void {
+    this.pin();
+    this.height = 0;
+    this.userScroll = false;
+  }
+
   beforeScroll(source: ScrollSource): void {
     this.userScroll = source === ScrollSource.DRAG || source === ScrollSource.FLING ||
       source === ScrollSource.OTHER_USER_INPUT || source === ScrollSource.SCROLL_BAR || source === ScrollSource.SCROLL_BAR_FLING;
@@ -21,7 +27,18 @@ export class MessageScrollPosition {
     const resized = this.height > 0 && this.height !== height;
     this.height = height;
     if (!resized || height <= 0) return;
-    if (this.following) list.scrollEdge(Edge.Bottom);
+    if (this.following) {
+      if (last >= 0) {
+        try {
+          list.scrollToIndex(last, false, ScrollAlign.END);
+          if (!list.isAtEnd()) list.scrollEdge(Edge.Bottom);
+        } catch {
+          list.scrollEdge(Edge.Bottom);
+        }
+      } else {
+        list.scrollEdge(Edge.Bottom);
+      }
+    }
     else this.measure(list, last, 0, group);
   }
 

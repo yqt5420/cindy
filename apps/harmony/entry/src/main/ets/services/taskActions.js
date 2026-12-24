@@ -2,11 +2,12 @@ import { openControllerLink } from './controllerLink';
 import { PROJECT_ALIASES_GET_CHANNEL, PROJECT_SETTINGS_SET_CHANNEL, PROJECT_EMOJIS, parseHostProjectAliasesSnapshot,
   taskTagNameKey, zhTagNames, enTagNames, readOrcaCollabPolicy, isTeammateProjectPath, projectAliasComparisonKey, resolveProjectIcon, resolveProjectDirectories, parseProjectDirectories, validProjectIcon,
   buildTaskDeepLink, SHARED_TASK_HOST_CHANNEL, patchSessionWithDeleteTarget, buildSharedTaskInvitationLink, deviceLinkApiBaseUrl, isSharedTaskPeer,
-  parseOrcaWorkerRoles, sessionPrUrl, parseSessionPrUrl, prNumberLabel, groupUsageCostRows, normalizeUsageCostRows, createWorkerLabel, ORCA_PREDEFINED_WORKER_ROLES, ORCA_WORKER_ROLE_MAX_LENGTH,
+  parseOrcaWorkerRoles, sessionPrUrl, parseSessionPrUrl, prNumberLabel, remotePrStatuses, prStatusQuery, groupUsageCostRows, normalizeUsageCostRows, createWorkerLabel, ORCA_PREDEFINED_WORKER_ROLES, ORCA_WORKER_ROLE_MAX_LENGTH,
   resolveSessionTotalMoney, normalizeRemoteMoney, formatRemoteMoney, summarizeContextUsage, readSessionMenuAccountUsage, NATIVE_SUBSCRIPTION_DEFAULT_PROVIDER_IDS } from './protocol.generated';
 import { TASK_TAG_COLORS, canUseLocalCodexRateLimitControl, summarizeCodexRateLimitReset, parseOrcaTeamWorkers,
   ORCA_EXECUTION_DEVICES_CHANNEL, INDEFINITE_SNOOZE_UNTIL, taskSnoozeOptions, formatTaskSnoozeTime, parseMobilePiSessionTree, projectDirectoryName, dbToMakerEngineKind } from './protocol.generated';
-import { TaskInputActions } from './taskInputActions';
+import { TaskInputActions, queueProjection } from './taskInputActions';
+import { readComposerPlugins } from './composerPlugins';
 import { pluginEnginePermissionModes } from './unifiedModelPicker';
 import { homeTask } from './homeList';
 import { projectMark } from './taskTools';
@@ -58,6 +59,20 @@ export class TaskActions extends TaskInputActions {
     if (!this.task || ws.state.device !== this.host || !ws.state.linked ||
         isSharedTaskPeer(this.host) || isSharedTaskPeer(this.row.canonicalDeviceId)) throw unavailable();
     if (ws.state.task !== this.task || !ws.state.taskTools || ws.botSession) throw unavailable();
+  }
+  composerGuard() {
+    const ws = this.ws;
+    ws.guard(this.version);
+    if (!this.task || ws.state.device !== this.host || !ws.state.linked ||
+        isSharedTaskPeer(this.host) || isSharedTaskPeer(this.row.canonicalDeviceId)) throw unavailable();
+    const allowed = !!ws.state.taskTools || ((!!ws.state.taskCompanion || ws.botSession) && this.row.orcaRole !== 'worker');
+    if (ws.state.task !== this.task || !allowed) throw unavailable();
+  }
+  async composerCall(channel, args) {
+    this.composerGuard();
+    const result = await this.ws.invoke(channel, args, this.version);
+    this.composerGuard();
+    return result;
   }
   async call(channel, args) {
     this.guard();
@@ -237,20 +252,49 @@ export class TaskActions extends TaskInputActions {
     if (!this.scopedHome && this.ws.taskRow?.id === this.task) this.ws.taskRow = { ...this.ws.taskRow, ...confirmed };
     await this.ws.applyHomeMetadata(this.host, this.row);
   }
+  async clearSession() {
+    this.composerGuard();
+    if (this.ws.transfer || this.ws.pending) throw unavailable();
+    const projection = await this.composerCall('maker:input:clear-session', [this.task]);
+    await this.composerCall('maker:close-session', [this.task, { preserveWorkspace: true }]).catch(() => {});
+    if (typeof projection?.clearBoundaryMs === 'number' && Number.isFinite(projection.clearBoundaryMs)) {
+      this.ws.clearBoundaryMs = projection.clearBoundaryMs;
+    }
+    if (this.ws.taskRow?.id === this.task) {
+      this.ws.taskRow = { ...this.ws.taskRow, sdkSessionId: null };
+    }
+    this.ws.timeline?.dispose();
+    this.ws.timeline = undefined;
+    this.ws.pending = null;
+    this.ws.queuedItems = [];
+    this.ws.queuePaused = false;
+    this.ws.show({
+      messages: [], hasOlder: false, cards: [], running: false,
+      goalTitle: '', goalStatus: '', queue: [], queuedInputs: 0, paused: false,
+      steerUnsupported: false, sendingMessage: undefined,
+      retryable: false, delivery: '', pendingLabel: '',
+    });
+    if (projection?.pendingQueue) queueProjection(this.ws, projection);
+    this.ws.deleteTaskSnapshot?.(this.host, this.task);
+    await this.ws.cache?.write(this.ws.key('history'), null).catch(() => {});
+    await this.ws.cache?.write(this.ws.key('outbox'), null).catch(() => {});
+    await this.ws.history(this.version, false, true).catch(() => {});
+  }
   async compact(instructions = '') {
+    this.composerGuard();
     if (this.ws.state.running) throw unavailable();
     const agent = this.row.agentKind || this.ws.state.agent || '';
     const args = instructions.trim() ? [this.task, instructions.trim()] : [this.task];
     if (agent === 'pi') {
-      await this.call('maker:compact-session', args);
+      await this.composerCall('maker:compact-session', args);
       await this.ws.history(this.version, false, true);
       return;
     }
     try {
-      await this.call('maker:compact-session', args);
+      await this.composerCall('maker:compact-session', args);
     } catch (err) {
       if (!['CHANNEL_NOT_ALLOWED', 'DEVICE_LINK_CHANNEL_NOT_ALLOWED', 'UNSUPPORTED_CAPABILITY'].includes(err?.code)) throw err;
-      await this.call('maker:input:compact', [this.task]);
+      await this.composerCall('maker:input:compact', [this.task]);
     }
     await this.ws.history(this.version, false, true);
   }
@@ -296,7 +340,10 @@ export class TaskActions extends TaskInputActions {
     try {
       raw = await this.call('maker:plugins:list', dir ? [dir] : []);
     } catch {
-      raw = await this.call('ghosts:composer-list', dir ? [dir] : []);
+      raw = await readComposerPlugins(
+        (ch, args) => this.call(ch, args),
+        { owner: this.ws.session?.id, host: this.host, dir },
+      );
     }
     const list = Array.isArray(raw) ? raw : (Array.isArray(raw?.plugins) ? raw.plugins : []);
     return list
@@ -363,7 +410,8 @@ export class TaskActions extends TaskInputActions {
     return {plan,collab};
   }
   async capabilities() {
-    if (this.ws.state.agent !== 'acp') return this.call('maker:get-capabilities', [this.ws.state.agent]);
+    const agent = this.ws.state.agent;
+    if (agent !== 'acp') return this.call('maker:get-capabilities', [dbToMakerEngineKind(agent)]);
     const optionalList = err => {
       if (!['CHANNEL_NOT_ALLOWED', 'DEVICE_LINK_CHANNEL_NOT_ALLOWED', 'NOT_FOUND'].includes(err?.code)) throw err;
       return [];
@@ -422,6 +470,53 @@ export class TaskActions extends TaskInputActions {
       pinned:!!ref.pinned, legacy:ref.associationSource === 'legacy', archived:ref.removedAt != null
     }));
     return {rows:this.refs, writable:this.row.source !== 'review'};
+  }
+  async prMenuLinks() {
+    const guardedCall = (ch, args) => this.ws.guardPrRead
+      ? this.ws.guardPrRead(this.host, ch, () => this.call(ch, args))
+      : this.call(ch, args);
+    let refs;
+    try {
+      refs = await guardedCall('git-context:pr-refs:list', [this.task]);
+    } catch (error) {
+      if (['CHANNEL_NOT_ALLOWED', 'DEVICE_LINK_CHANNEL_NOT_ALLOWED'].includes(error?.code)) return [];
+      throw error;
+    }
+    const active = rowsOf(refs)
+      .filter(ref => ref && !ref.removedAt && ref.owner && ref.repo && Number.isSafeInteger(ref.prNumber) && ref.prNumber > 0)
+      .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.lastSeenAt || 0) - (a.lastSeenAt || 0));
+    if (!active.length) return [];
+    let statuses = [];
+    try {
+      statuses = await remotePrStatuses(active.map(prStatusQuery), this.task, (ch, args) => guardedCall(ch, args));
+    } catch {}
+    const isEn = /^en/i.test(this.ws.locale || '');
+    const statusText = (s, conflicts) => {
+      const base = s === 'open' ? (isEn ? 'Open' : '开放中')
+        : s === 'merged' ? (isEn ? 'Merged' : '已合并')
+        : s === 'closed' ? (isEn ? 'Closed' : '已关闭')
+        : s === 'draft' ? (isEn ? 'Draft' : '草稿')
+        : (isEn ? 'Status unavailable' : '状态暂不可用');
+      return conflicts && (s === 'open' || s === 'draft') ? `${base} · ${isEn ? 'Merge conflict' : '存在冲突'}` : base;
+    };
+    return active.map((ref, idx) => {
+      const st = Array.isArray(statuses) && statuses[idx]?.ok ? statuses[idx] : null;
+      const checks = st?.checks || st?.checkSummary || null;
+      const checksState = st?.checksState || checks?.state || (checks?.failed > 0 ? 'failed' : checks?.pending > 0 ? 'pending' : checks?.total > 0 && checks?.passed === checks?.total ? 'passed' : '');
+      const checksCompleted = Number.isFinite(checks?.completed) ? checks.completed : Number.isFinite(checks?.passed) ? checks.passed : undefined;
+      const checksTotal = Number.isFinite(checks?.total) ? checks.total : undefined;
+      return {
+        id: String(ref.id || `${ref.owner}/${ref.repo}#${ref.prNumber}`),
+        title: `${ref.owner}/${ref.repo} ${prNumberLabel(ref)}`,
+        url: sessionPrUrl(ref),
+        status: st?.status || '',
+        statusLabel: statusText(st?.status || '', !!st?.conflicts),
+        conflicts: !!st?.conflicts,
+        ...(checksState ? { checksState: String(checksState) } : {}),
+        ...(checksCompleted !== undefined ? { checksCompleted } : {}),
+        ...(checksTotal !== undefined ? { checksTotal } : {}),
+      };
+    });
   }
   async deviceRead(device,channel,args) {
     this.guard();
@@ -547,12 +642,12 @@ export class TaskActions extends TaskInputActions {
     if (row?.id === this.task) { this.ws.taskRow = this.row = row; this.ws.show({collabActive:row.orcaRole === 'lead'}); }
   }
   async goal(action, objective, limits) {
-    const read = () => this.call('maker:goal:get-status',[this.task]);
+    const read = () => this.composerCall('maker:goal:get-status',[this.task]);
     if (action === 'set') {
       if (!objective.trim() || await read()) throw unavailable();
-      await this.call('maker:goal:set',[{ sessionId:this.task, objective:objective.trim(), ...(limits ? {limits} : {}) }]);
+      await this.composerCall('maker:goal:set',[{ sessionId:this.task, objective:objective.trim(), ...(limits ? {limits} : {}) }]);
     } else if (['pause','resume','clear'].includes(action)) {
-      await this.call('maker:goal:' + action,[this.task]);
+      await this.composerCall('maker:goal:' + action,[this.task]);
     }
     const epoch = this.ws.goalEpoch, query = (this.ws.goalRead || 0)+1;
     this.ws.goalRead = query;
@@ -629,7 +724,7 @@ export class TaskActions extends TaskInputActions {
       getPluginEngineUsage:(id,session) => this.call('maker:get-plugin-engine-usage',session ? [id,{ sessionId:session }] : [id])
     },this.ws.accountProvider?.id === row.providerId ? this.ws.accountProvider : undefined,modelLabel);
     const [raw,estimate,account] = await Promise.all([
-      this.call('maker:get-context-usage',[this.task,{ agentKind:row.agentKind, workingDir:row.workingDir || '',model:row.model,effort:row.effort,permissionMode:row.permissionMode,fastMode:row.fastMode }]).catch(() => undefined),
+      this.call('maker:get-context-usage',[this.task,{ agentKind:row.agentKind === 'codex' || row.agentKind === 'pi' ? row.agentKind : 'claude-code', workingDir:row.workingDir || '',model:row.model,effort:row.effort,permissionMode:row.permissionMode,fastMode:row.fastMode }]).catch(() => undefined),
       this.call('local-db:messages:estimatedSessionValue',[this.task,{includeBreakdown:true}]).catch(() => undefined),
       row.agentDeviceId || row.remoteHostId ? undefined : readAccount().catch(() => undefined)
     ]);
@@ -649,8 +744,11 @@ export class TaskActions extends TaskInputActions {
       value:slot.remainingPercent + '%' + (slot.resetsAt ? ' · ' + new Date(slot.resetsAt*1000).toLocaleString(this.ws.locale) : '')}));
     for (const balance of account?.amounts || []) limits.push({label:balance.id,value:formatRemoteMoney(balance)});
     if (account?.credits?.balance != null) limits.push({label:'credits',value:new Intl.NumberFormat(this.ws.locale,{maximumFractionDigits:2}).format(account.credits.balance)});
+    const fallbackProvider = this.ws.accountProvider?.id === row.providerId
+      ? this.ws.accountProvider?.name || ''
+      : (this.ws.state.modelInfo?.summary || '');
     return {cost:costs.length ? costs.join(' + ') : money ? formatRemoteMoney(money) : '', context:context?.detail || '',
-      provider:this.ws.accountProvider?.id === row.providerId ? this.ws.accountProvider?.name || '' : '',
+      provider: fallbackProvider,
       breakdown:groupUsageCostRows(normalizeUsageCostRows(estimate?.costBreakdown)).map(row => ({
         model:row.model, category:row.category, channel:row.providerName || row.providerId || '', source:row.billingSource || 'unknown',
         estimated:row.money.kind === 'value-estimate', cost:formatRemoteMoney(row.money)

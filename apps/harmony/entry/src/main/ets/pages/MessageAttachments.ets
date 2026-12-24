@@ -1,5 +1,6 @@
 import { MediaInfo, Row as Item } from '../services/workspace';
 import { AttachmentSizes, ImageFrame, fileVisual, messageAttachments } from '../services/messageAttachments';
+import { MOTION_FAST_MS, motionParam } from './Motion';
 
 function fileGlyph(file: MediaInfo): Resource {
   switch (fileVisual(file)) {
@@ -27,6 +28,7 @@ export struct MessageAttachment {
   @Prop identify: boolean = false;
   private identified: boolean = false;
   @State source: string = '';
+  @State imageReady: boolean = false;
   @State naturalWidth: number = 0;
   @State naturalHeight: number = 0;
   @State failed: boolean = false;
@@ -44,7 +46,7 @@ export struct MessageAttachment {
   aboutToDisappear(): void { this.visible = false; this.loading = false; this.identified = false; this.revision++; }
 
   private linkChanged(): void {
-    this.revision++; this.loading = false; this.retried = false; this.identified = false;
+    this.revision++; this.loading = false; this.retried = false; this.identified = false; this.imageReady = false;
     if (this.linked && this.visible) this.loadVisible();
   }
 
@@ -85,15 +87,18 @@ export struct MessageAttachment {
   @Builder
   pixels(source: string) {
     Image(source).width('100%').height('100%').objectFit(this.answerFrame ? ImageFit.Cover : ImageFit.Contain)
+      .opacity(this.imageReady ? 1 : 0)
+      .animation(motionParam(MOTION_FAST_MS))
       .onComplete(event => {
         if (this.source === source && event && event.width > 0 && event.height > 0) {
           this.naturalWidth = event.width; this.naturalHeight = event.height;
           this.sizes?.remember(this.file, event.width, event.height);
+          this.imageReady = true;
         }
       })
       .onError(() => {
         if (this.source !== source) return;
-        this.source = ''; this.failed = true;
+        this.source = ''; this.imageReady = false; this.failed = true;
         if (this.visible && this.linked && !this.retried) {
           this.retried = true; this.read(true);
         }
@@ -120,7 +125,7 @@ export struct MessageAttachment {
         .width(this.answerFrame?.width ?? (this.naturalWidth && this.naturalHeight ? Math.max(1, Math.min(280, this.naturalWidth, 180 * this.naturalWidth / this.naturalHeight)) : 280))
         .constraintSize({ maxWidth: '100%' }).aspectRatio(this.answerFrame ? this.answerFrame.width / this.answerFrame.height :
           this.naturalWidth && this.naturalHeight ? this.naturalWidth / this.naturalHeight : 280 / 180)
-        .padding(0).borderRadius(12).clip(true).backgroundColor(this.source ? Color.Transparent : $r('app.color.chip'))
+        .padding(0).borderRadius(12).clip(true).backgroundColor(this.source && this.imageReady ? Color.Transparent : $r('app.color.chip'))
         .accessibilityText($r('app.string.preview_image_named', this.file.name)).onClick(() => this.open(this.file, this.source))
         .onVisibleAreaChange([0, 0.01], (visible: boolean, ratio: number) => {
           this.visible = visible && ratio > 0;

@@ -13,12 +13,19 @@ export interface CompanionFormField {
   options: CompanionFieldOption[];
 }
 
+export interface CompanionActionConfirmation {
+  title: string;
+  body: string;
+  confirmLabel: string;
+}
+
 export interface CompanionPanelAction {
   id: string;
   label: string;
   destructive: boolean;
   disabled: boolean;
   fields: CompanionFormField[];
+  confirmation?: CompanionActionConfirmation | null;
 }
 
 export interface CompanionListEntry {
@@ -45,6 +52,7 @@ export interface CompanionProfileSnapshot {
   revision: string;
   title: string;
   subtitle: string;
+  conversationSessionId: string;
   memoryListId: string;
   memoryEnabled: boolean;
   panels: CompanionProfilePanel[];
@@ -55,6 +63,62 @@ export interface CompanionActionReceipt {
   ok: boolean;
   message: string;
   deleted: boolean;
+}
+
+export interface CompanionDelegationArtifact {
+  id: string;
+  title: string;
+  childSessionId: string;
+  files: string[];
+}
+
+export interface CompanionGlanceOutput {
+  key: string;
+  name: string;
+  childSessionId: string;
+  taskTitle: string;
+  at: number;
+}
+
+export interface CompanionDelegationsResult {
+  artifacts: CompanionDelegationArtifact[];
+  glanceOutputs: CompanionGlanceOutput[];
+}
+
+export interface CompanionChannelConnection {
+  id: string;
+  botId: string;
+  channel: string;
+  service: string;
+  username: string;
+}
+
+export interface CompanionChannelConnectionsResult {
+  unsupported: boolean;
+  connections: CompanionChannelConnection[];
+}
+
+export interface CompanionChannelLane {
+  sessionId: string;
+  name: string;
+  chatId: string;
+  kind: string;
+}
+
+export interface CompanionCloudHomeTarget {
+  id: string;
+  title: string;
+  outdated: boolean;
+}
+
+export interface CompanionCloudHomeTargetsResult {
+  status: string;
+  targets: CompanionCloudHomeTarget[];
+}
+
+export interface CompanionCloudHandOverResult {
+  ok: boolean;
+  code: string;
 }
 
 export interface CompanionMemoryGroup {
@@ -192,6 +256,7 @@ export interface VoiceCallSettingsPatch {
 
 export declare class CompanionDetailsService {
   profile(hostId: string, botId: string): Promise<CompanionProfileSnapshot>;
+  loadEditor(hostId: string, resourceId: string): Promise<CompanionProfileSnapshot>;
   runProfileAction(
     hostId: string,
     resourceId: string,
@@ -200,6 +265,11 @@ export declare class CompanionDetailsService {
     expectedRevision?: string,
     panelId?: string,
   ): Promise<CompanionActionReceipt>;
+  delegationArtifacts(hostId: string, botId: string, sessionId: string): Promise<CompanionDelegationsResult>;
+  channelConnections(hostId: string, botId: string): Promise<CompanionChannelConnectionsResult>;
+  channelLanes(hostId: string, botId: string, connectionId: string): Promise<CompanionChannelLane[]>;
+  cloudHomeTargets(hostId: string): Promise<CompanionCloudHomeTargetsResult>;
+  cloudHomeHandOver(hostId: string, botId: string, targetDeviceId: string, whenBusy?: string): Promise<CompanionCloudHandOverResult>;
   memoryList(hostId: string, listResourceId?: string, query?: string): Promise<CompanionMemoryListResult>;
   memoryDetail(hostId: string, entryResourceId: string): Promise<CompanionMemoryDetail>;
   listImports(hostId: string): Promise<CompanionImportSource[]>;

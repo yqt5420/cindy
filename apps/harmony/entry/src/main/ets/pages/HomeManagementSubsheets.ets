@@ -12,11 +12,21 @@ export struct DeviceMachineStatusCard {
   @StorageProp('uiTypeScale') private uiScale: number = 1;
   view?: ManagementView;
   @Prop hostId: string = '';
+  @Prop cpuModel: string = '';
+  @Prop locale: string = 'zh-CN';
+  onLoaded?: (info: MachineStatusInfo) => void;
   @State private info?: MachineStatusInfo = undefined;
   @State private loading: boolean = false;
 
   aboutToAppear(): void {
     this.load();
+  }
+
+  private isZh(): boolean { return !this.locale || this.locale.toLowerCase().startsWith('zh'); }
+
+  private formatGb(value: number): string {
+    if (!Number.isFinite(value) || value < 0) return '—';
+    return (Math.abs(value - Math.round(value)) < 0.05 ? String(Math.round(value)) : value.toFixed(1)) + ' GB';
   }
 
   private async load(): Promise<void> {
@@ -25,6 +35,7 @@ export struct DeviceMachineStatusCard {
     try {
       const res = await this.view.deviceMachineStatus(this.hostId);
       this.info = res || undefined;
+      if (this.info && this.onLoaded) this.onLoaded(this.info);
     } catch {
       this.info = undefined;
     } finally {
@@ -32,43 +43,135 @@ export struct DeviceMachineStatusCard {
     }
   }
 
-  build() {
-    if (this.loading && !this.info) {
-      Row() { LoadingProgress().width(18).height(18) }.width('100%').padding(12)
-    } else if (this.info) {
-      Column({ space: 6 }) {
-        Row({ space: 8 }) {
-          Text($r('app.string.device_machine_status')).fontSize(14 * this.uiScale).fontWeight(FontWeight.Medium).fontColor($r('app.color.muted')).layoutWeight(1)
-          IconAction({ icon: $r('sys.symbol.arrow_clockwise'), label: $r('app.string.refresh'), controlId: 'device-status-refresh',
-            available: !this.loading, onTap: () => this.load() })
-        }.width('100%')
-        if (this.info.cpuPercent >= 0) {
-          Row() {
-            Text('CPU').fontSize(14 * this.uiScale).fontColor($r('app.color.muted')).layoutWeight(1)
-            Text(this.info.cpuPercent + '%').fontSize(14 * this.uiScale).fontColor($r('app.color.ink'))
-          }.width('100%')
-        }
-        if (this.info.memTotalGb > 0) {
-          Row() {
-            Text($r('app.string.device_memory')).fontSize(14 * this.uiScale).fontColor($r('app.color.muted')).layoutWeight(1)
-            Text((this.info.memAvailGb >= 0 ? this.info.memAvailGb + ' / ' : '') + this.info.memTotalGb + ' GB')
-              .fontSize(14 * this.uiScale).fontColor($r('app.color.ink'))
-          }.width('100%')
-        }
-        if (this.info.diskFreeGb >= 0) {
-          Row() {
-            Text($r('app.string.device_disk_free')).fontSize(14 * this.uiScale).fontColor($r('app.color.muted')).layoutWeight(1)
-            Text(this.info.diskFreeGb + ' GB').fontSize(14 * this.uiScale).fontColor($r('app.color.ink'))
-          }.width('100%')
-        }
-        if (this.info.runningTasks >= 0) {
-          Row() {
-            Text($r('app.string.device_running_tasks')).fontSize(14 * this.uiScale).fontColor($r('app.color.muted')).layoutWeight(1)
-            Text(String(this.info.runningTasks)).fontSize(14 * this.uiScale).fontColor($r('app.color.ink'))
-          }.width('100%')
-        }
-      }.width('100%').padding({ left: 16, right: 16, top: 10, bottom: 12 })
+  @Builder
+  meterBar(percent: number, height: number, highLoad: boolean) {
+    Row() {
+      Row()
+        .width(Math.max(0, Math.min(100, percent)) + '%')
+        .height('100%')
+        .borderRadius(height / 2)
+        .backgroundColor(highLoad ? $r('app.color.running') : $r('app.color.ink'))
     }
+      .width('100%')
+      .height(height)
+      .borderRadius(height / 2)
+      .backgroundColor($r('app.color.chip'))
+      .clip(true)
+  }
+
+  build() {
+    Column({ space: 10 }) {
+      Row({ space: 8 }) {
+        Text(this.isZh() ? '实时状态' : 'Live Status')
+          .fontSize(13 * this.uiScale).fontWeight(FontWeight.Medium).fontColor($r('app.color.muted')).layoutWeight(1)
+        Button({ type: ButtonType.Capsule }) {
+          Row({ space: 4 }) {
+            if (this.loading) {
+              LoadingProgress().width(12).height(12).color($r('app.color.muted'))
+            } else {
+              SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(12).fontColor([$r('app.color.muted')])
+            }
+            Text(this.isZh() ? '刷新' : 'Refresh').fontSize(12 * this.uiScale).fontColor($r('app.color.muted'))
+          }.padding({ left: 10, right: 10, top: 4, bottom: 4 })
+        }.id('device-status-refresh').height(28).padding(0).backgroundColor($r('app.color.chip'))
+          .enabled(!this.loading).onClick(() => this.load())
+      }.width('100%').padding({ left: 4, right: 4 })
+
+      if (this.loading && !this.info) {
+        Row({ space: 8 }) {
+          LoadingProgress().width(18).height(18).color($r('app.color.muted'))
+          Text(this.isZh() ? '正在读取实时状态...' : 'Reading live status...').fontSize(13 * this.uiScale).fontColor($r('app.color.muted'))
+        }.width('100%').padding(16).backgroundColor($r('app.color.panel')).borderRadius(16)
+          .border({ width: '1px', color: $r('app.color.line'), radius: 16 })
+      } else if (this.info) {
+        // Full-Width CPU Card
+        Column({ space: 10 }) {
+          Row({ space: 12 }) {
+            Column({ space: 4 }) {
+              Row({ space: 6 }) {
+                SymbolGlyph($r('sys.symbol.square_grid_2x2')).fontSize(14).fontColor([$r('app.color.muted')])
+                Text('CPU').fontSize(13 * this.uiScale).fontWeight(FontWeight.Medium).fontColor($r('app.color.muted'))
+              }
+              if (this.cpuModel) {
+                Text(this.cpuModel).fontSize(13 * this.uiScale).fontColor($r('app.color.faint'))
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+            }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+            Text(this.info.cpuPercent >= 0 ? this.info.cpuPercent + '%' : '—')
+              .fontSize(26 * this.uiScale).fontWeight(600).fontColor($r('app.color.ink'))
+          }.width('100%').alignItems(VerticalAlign.Top)
+
+          if (this.info.cpuPercent >= 0) {
+            this.meterBar(this.info.cpuPercent, 6, this.info.cpuPercent >= 85)
+          }
+
+          Row({ space: 8 }) {
+            Text(this.info.cpuCores > 0
+              ? (this.isZh() ? this.info.cpuCores + ' 核' : this.info.cpuCores + ' cores')
+              : (this.info.loadAvg1m >= 0 ? (this.isZh() ? '负载 ' + this.info.loadAvg1m : 'Load ' + this.info.loadAvg1m) : ''))
+              .fontSize(12 * this.uiScale).fontColor($r('app.color.muted')).layoutWeight(1).maxLines(1)
+            if (this.info.runningTasks >= 0) {
+              Row({ space: 6 }) {
+                Circle().width(7).height(7)
+                  .fill(this.info.runningTasks > 0 ? $r('app.color.running') : $r('app.color.status_awaiting'))
+                Text(this.info.runningTasks > 0
+                  ? (this.isZh() ? this.info.runningTasks + ' 个运行中' : this.info.runningTasks + ' running')
+                  : (this.isZh() ? '空闲就绪' : 'Idle & ready'))
+                  .fontSize(12 * this.uiScale).fontColor($r('app.color.muted'))
+              }.padding({ left: 10, right: 10, top: 4, bottom: 4 }).backgroundColor($r('app.color.chip')).borderRadius(999)
+            }
+          }.width('100%').alignItems(VerticalAlign.Center)
+        }.width('100%').padding(16).backgroundColor($r('app.color.panel')).borderRadius(16)
+          .border({ width: '1px', color: $r('app.color.line'), radius: 16 })
+
+        // 2-Column Memory & Disk Bento Cards
+        Row({ space: 10 }) {
+          Column({ space: 8 }) {
+            Row({ space: 6 }) {
+              SymbolGlyph($r('sys.symbol.histogram')).fontSize(13).fontColor([$r('app.color.muted')])
+              Text($r('app.string.device_memory')).fontSize(13 * this.uiScale).fontWeight(FontWeight.Medium).fontColor($r('app.color.muted'))
+            }
+            Row({ space: 4 }) {
+              Text(this.info.memAvailGb >= 0 ? this.formatGb(this.info.memAvailGb) : this.formatGb(this.info.memTotalGb))
+                .fontSize(19 * this.uiScale).fontWeight(600).fontColor($r('app.color.ink')).maxLines(1)
+              if (this.info.memAvailGb >= 0) {
+                Text(this.isZh() ? '可用' : 'avail').fontSize(12 * this.uiScale).fontColor($r('app.color.muted')).margin({ bottom: 2 })
+              }
+            }.alignItems(VerticalAlign.Bottom)
+            if (this.info.memUsedPercent >= 0) {
+              this.meterBar(this.info.memUsedPercent, 5, this.info.memUsedPercent >= 85)
+            }
+            Text(this.info.memTotalGb > 0 && this.info.memUsedPercent >= 0
+              ? (this.isZh() ? '共 ' + this.formatGb(this.info.memTotalGb) + ' · 已用 ' + this.info.memUsedPercent + '%' : this.formatGb(this.info.memTotalGb) + ' · ' + this.info.memUsedPercent + '% used')
+              : this.formatGb(this.info.memTotalGb))
+              .fontSize(12 * this.uiScale).fontColor($r('app.color.muted')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          }.layoutWeight(1).padding(14).alignItems(HorizontalAlign.Start).backgroundColor($r('app.color.panel')).borderRadius(16)
+            .border({ width: '1px', color: $r('app.color.line'), radius: 16 })
+
+          Column({ space: 8 }) {
+            Row({ space: 6 }) {
+              SymbolGlyph($r('sys.symbol.externaldrive')).fontSize(13).fontColor([$r('app.color.muted')])
+              Text(this.isZh() ? '磁盘' : 'Disk').fontSize(13 * this.uiScale).fontWeight(FontWeight.Medium).fontColor($r('app.color.muted'))
+            }
+            Row({ space: 4 }) {
+              Text(this.info.diskFreeGb >= 0 ? this.formatGb(this.info.diskFreeGb) : '—')
+                .fontSize(19 * this.uiScale).fontWeight(600).fontColor($r('app.color.ink')).maxLines(1)
+              if (this.info.diskFreeGb >= 0) {
+                Text(this.isZh() ? '剩余' : 'free').fontSize(12 * this.uiScale).fontColor($r('app.color.muted')).margin({ bottom: 2 })
+              }
+            }.alignItems(VerticalAlign.Bottom)
+            if (this.info.diskUsedPercent >= 0) {
+              this.meterBar(this.info.diskUsedPercent, 5, this.info.diskUsedPercent >= 90)
+            }
+            Text(this.info.diskTotalGb > 0 && this.info.diskUsedPercent >= 0
+              ? (this.isZh() ? '共 ' + this.formatGb(this.info.diskTotalGb) + ' · 已用 ' + this.info.diskUsedPercent + '%' : this.formatGb(this.info.diskTotalGb) + ' · ' + this.info.diskUsedPercent + '% used')
+              : (this.info.diskFreeGb >= 0 ? this.formatGb(this.info.diskFreeGb) : '—'))
+              .fontSize(12 * this.uiScale).fontColor($r('app.color.muted')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          }.layoutWeight(1).padding(14).alignItems(HorizontalAlign.Start).backgroundColor($r('app.color.panel')).borderRadius(16)
+            .border({ width: '1px', color: $r('app.color.line'), radius: 16 })
+        }.width('100%')
+      }
+    }.width('100%')
   }
 }
 
@@ -329,11 +432,11 @@ export struct ScheduleRunDetailSheet {
           }.width('100%')
         }
         if (this.run.summary) {
-          Text(this.run.summary).fontSize(14 * this.uiScale).fontColor($r('app.color.ink')).copyOption(CopyOptions.InApp)
+          Text(this.run.summary).fontSize(14 * this.uiScale).fontColor($r('app.color.ink')).copyOption(CopyOptions.LocalDevice)
             .width('100%').padding(12).backgroundColor($r('app.color.chip')).borderRadius(10)
         }
         if (this.run.error) {
-          Text(this.run.error).fontSize(13 * this.uiScale).fontColor($r('app.color.danger')).copyOption(CopyOptions.InApp)
+          Text(this.run.error).fontSize(13 * this.uiScale).fontColor($r('app.color.danger')).copyOption(CopyOptions.LocalDevice)
             .width('100%').padding(12).backgroundColor($r('app.color.chip')).borderRadius(10)
         }
         if (this.run.sessionId) {

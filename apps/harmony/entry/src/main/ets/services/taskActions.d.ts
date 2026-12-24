@@ -6,9 +6,11 @@ export interface ResetOffer { key:string; count:number }
 export interface UsageLine { label: string; value: string }
 export interface CostLine { model:string; category:string; channel:string; source:string; estimated:boolean; cost:string }
 export interface PrItem { id:string; title:string; url:string; pinned:boolean; archived:boolean; legacy:boolean }
+export interface PrMenuLink { id: string; title: string; url: string; status: string; statusLabel: string; conflicts: boolean; checksState?: string; checksCompleted?: number; checksTotal?: number }
 export interface PrList { rows:PrItem[]; writable:boolean }
 export interface RewindImpact { files:string[]; insertions:number; deletions:number; conversationOnly:boolean }
-export interface QueuedRow extends TaskOption { edit:boolean; steer:boolean; remove:boolean; up:boolean; down:boolean; synthetic:boolean }
+export interface QueuedReplyQuote { excerpt: string; authorName?: string; clientId?: string; messageId?: string }
+export interface QueuedRow extends TaskOption { edit:boolean; steer:boolean; remove:boolean; up:boolean; down:boolean; synthetic:boolean; syntheticKind?:string; quote?:QueuedReplyQuote; steering?:boolean; editLocked?:boolean; held?:boolean; holdAction?:string; hint?:string }
 export interface ModeChoices {plan:boolean; collab:boolean}
 export interface WorkerDirectories {path:string;parent:string;rows:TaskOption[]}
 export interface WorkerSetup { role:string; prompt:string; model:string; device?:string; directory?:string; add?:boolean }
@@ -50,6 +52,7 @@ export class TaskActions {
   openSide(id: string, quote?: string): Promise<void>;
   deleteTask(): Promise<void>;
   snooze(until: string | null): Promise<void>;
+  clearSession(): Promise<void>;
   compact(instructions?: string): Promise<void>;
   sessionTree(): Promise<PiTreeSnapshot>;
   navigateTree(entryId: string): Promise<PiTreeSnapshot | null>;
@@ -74,6 +77,7 @@ export class TaskActions {
   saveProject(name: string, icon: string, directories: ProjectDir[]): Promise<void>;
   suggestTitle():Promise<string>;
   prLinks(action?:string,value?:string):Promise<PrList>;
+  prMenuLinks():Promise<PrMenuLink[]>;
   workerAgents(device:string):Promise<string[]>;
   workerModels(agent:string,device?:string):Promise<TaskOption[]>;
   usage(refresh?:boolean): Promise<SessionUsage>;
