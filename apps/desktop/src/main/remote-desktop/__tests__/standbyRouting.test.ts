@@ -26,7 +26,14 @@ function createDaemonCaps(
   };
 }
 
-function createEmbeddedHarness(options: {
+interface CaptureHooks {
+  multiDisplay?: boolean;
+  frame?: () => string | null;
+  startInput?: () => void;
+  onInput?: () => void;
+}
+
+function createEmbeddedHarness(options: CaptureHooks & {
   platform?: NodeJS.Platform;
   screenPermission?: 'granted' | 'missing';
   liveScreenState?: 'running' | 'off';
@@ -52,12 +59,16 @@ function createEmbeddedHarness(options: {
   };
   const controller = new RemoteDesktopController({
     authorized: () => true,
+    multiDisplay: options.multiDisplay,
     capabilities: async () => ({
       version: 1,
       enabled: true,
       canControl: true,
       platform,
-      displays: [{ id: '1', name: 'Display 1', width: 1920, height: 1080 }],
+      displays: [
+        { id: '1', name: 'Display 1', width: 1920, height: 1080 },
+        ...(options.multiDisplay ? [{ id: '2', name: 'Display 2', width: 1280, height: 720 }] : []),
+      ],
       permissions: { screenRecording: screenPermission, accessibility: 'granted' },
     }),
     permissions: async () => ({
@@ -110,9 +121,9 @@ function createEmbeddedHarness(options: {
       },
       close: liveClose,
     },
-    frame: async () => null,
-    startInput: async () => {},
-    input: () => {},
+    frame: async () => options.frame?.() ?? null,
+    startInput: async () => options.startInput?.(),
+    input: () => options.onInput?.(),
     stopInput: () => {},
     offer: async () => 'answer',
     ice: async () => ({ attemptId: 'a1', candidates: [], complete: true, next: 0 }),
@@ -139,7 +150,7 @@ function createEmbeddedHarness(options: {
   };
 }
 
-function createStandbyHarness(options: {
+function createStandbyHarness(options: CaptureHooks & {
   platform?: NodeJS.Platform;
   screenPermission?: 'granted' | 'missing';
   liveScreenState?: 'running' | 'off';
@@ -148,6 +159,7 @@ function createStandbyHarness(options: {
   daemonCaps?: RemoteDesktopCapabilities;
   daemonPermissions?: { capture: boolean; control: boolean };
   standbyConnected?: boolean;
+  windowsLockScreen?: () => Promise<'inactive' | 'ready' | 'required'>;
 } = {}) {
   const platform = options.platform ?? 'darwin';
   const embedded = createEmbeddedHarness(options);
@@ -205,6 +217,7 @@ function createStandbyHarness(options: {
   };
   const router = createStandbyRemoteDesktopRouter({
     platform: () => platform,
+    windowsLockScreen: options.windowsLockScreen ?? (async () => 'inactive' as const),
     isAuthorized: (peer) => !revokedPeers.has(peer),
     getStandbyService: () => service,
     hasEmbeddedState: () => Boolean(embedded.controller.state),
@@ -292,6 +305,113 @@ function createStandbyHarness(options: {
     },
   };
 }
+
+describe('Windows locked desktop with a standby service', () => {
+  const platform = 'win32' as const;
+  const daemonCaps = createDaemonCaps({
+    platform, displays: [{ id: 'win:1', name: 'Main', width: 1920, height: 1080 }],
+  });
+  const ready = async () => 'ready' as const;
+  const start = { op: 'start', displayId: '1', control: true };
+
+  it('uses the authorized embedded session for display selection, first frame and input', async () => {
+    const onInput = vi.fn();
+    const h = createStandbyHarness({ platform, daemonCaps, windowsLockScreen: ready, onInput, frame: () => 'YWJj' });
+    const viewer = new RemoteDesktopViewerSession(<T,>(req: unknown) => h.route('phone', req) as Promise<T>);
+    const { lease } = await viewer.connect({ isCurrent: () => true, control: true });
+    expect(lease.display.id).toBe('1');
+    expect(lease.controlling).toBe(true);
+    await expect(h.route('phone', { op: 'frame', lease: lease.lease })).resolves.toEqual({ jpeg: 'YWJj' });
+    await h.route('phone', { op: 'input', lease: lease.lease, sequence: 1, events: [{ kind: 'move', x: 0.5, y: 0.5 }] });
+    expect(onInput).toHaveBeenCalledOnce();
+    await viewer.stop();
+    expect(h.requestDesktop).not.toHaveBeenCalled();
+  });
+
+  it('keeps concurrent locked display leases on the same controller through partial teardown', async () => {
+    const h = createStandbyHarness({ platform, daemonCaps, windowsLockScreen: ready, multiDisplay: true });
+    await expect(h.route('phone', { op: 'capabilities' })).resolves.toMatchObject({
+      sessionControl: true, multiDisplay: true, displays: [{ id: '1' }, { id: '2' }],
+    });
+    const [first, second] = await Promise.all(['1', '2'].map(displayId =>
+      h.route('phone', { ...start, displayId, multiDisplay: true }) as Promise<{ lease: string }>,
+    ));
+    expect(first.lease).not.toBe(second.lease);
+    expect(h.embedded.controller.displayIds).toEqual(['1', '2']);
+    await h.route('phone', { op: 'stop', lease: first.lease });
+    expect(h.embedded.controller.displayIds).toEqual(['2']);
+    await h.route('phone', { op: 'heartbeat', lease: second.lease });
+    await h.route('phone', { op: 'stop', lease: second.lease });
+    expect(h.embedded.controller.state).toBeNull();
+    expect(h.requestDesktop).not.toHaveBeenCalled();
+  });
+
+  it('reports a missing lock service before starting and does not downgrade a private start', async () => {
+    const h = createStandbyHarness({ platform, windowsLockScreen: async () => 'required' });
+    await expect(h.route('phone', start)).rejects.toThrow('DESKTOP_LOCK_SCREEN_SERVICE_REQUIRED');
+    expect(h.requestDesktop).not.toHaveBeenCalled();
+    const p = createStandbyHarness({ platform, windowsLockScreen: ready });
+    await expect(p.route('phone', { ...start, privacyScreenOnStart: true })).rejects.toThrow('DESKTOP_PRIVACY_UNAVAILABLE');
+    expect(p.embedded.controller.state).toBeNull();
+    expect(p.requestDesktop).not.toHaveBeenCalled();
+  });
+
+  it('leaves unlocked desktops and active daemon leases on the standby service', async () => {
+    const h = createStandbyHarness({ platform, daemonCaps });
+    await expect(h.route('phone', { op: 'capabilities' })).resolves.toMatchObject({ displays: [{ id: 'win:1' }] });
+    const probe = vi.fn(ready);
+    const active = createStandbyHarness({ platform, daemonCaps, windowsLockScreen: probe,
+      daemonActive: { peer: 'other', lease: 'other-lease' } });
+    await active.route('other', { op: 'heartbeat', lease: 'other-lease' });
+    await active.route('phone', { op: 'capabilities' });
+    expect(active.requestDesktop).toHaveBeenCalledTimes(2);
+    expect(probe).not.toHaveBeenCalled();
+  });
+
+  it('rejects a stale standby display when the computer locks after capabilities', async () => {
+    const h = createStandbyHarness({ platform, daemonCaps, windowsLockScreen: ready });
+    await expect(h.route('phone', { ...start, displayId: 'win:1' })).rejects.toThrow('DESKTOP_DISPLAY_MISSING');
+    expect(h.requestDesktop).not.toHaveBeenCalled();
+  });
+
+  it('does not move automatic reconnection from the background service to another controller', async () => {
+    const h = createStandbyHarness({ platform, windowsLockScreen: ready });
+    await expect(h.route('phone', { ...start, resume: true })).rejects.toThrow('DESKTOP_STOPPED');
+    expect(h.requestDesktop).not.toHaveBeenCalled();
+    expect(h.embedded.controller.state).toBeNull();
+  });
+
+  it('does not start a second desktop if a daemon session appears during the probe', async () => {
+    const probe = vi.fn(ready);
+    const h = createStandbyHarness({ platform, windowsLockScreen: probe });
+    probe.mockImplementationOnce(async () => {
+      h.setDaemonActive({ lease: 'other-lease', peer: 'other' });
+      return 'ready' as const;
+    });
+    await expect(h.route('phone', start)).rejects.toThrow('DESKTOP_BUSY');
+    expect(h.embedded.controller.state).toBeNull();
+    expect(h.requestDesktop).not.toHaveBeenCalled();
+  });
+
+  it('rechecks authorization after the asynchronous lock probe', async () => {
+    const probe = vi.fn(ready);
+    const h = createStandbyHarness({ platform, windowsLockScreen: probe });
+    probe.mockImplementationOnce(async () => { h.revokePeer('phone'); return 'ready' as const; });
+    await expect(h.route('phone', start)).rejects.toThrow('DESKTOP_LEASE_EXPIRED');
+    expect(h.requestDesktop).not.toHaveBeenCalled();
+    expect(h.embedded.controller.state).toBeNull();
+  });
+
+  it('keeps capture independent of a failed input worker and accepts an empty frame', async () => {
+    const h = createStandbyHarness({ platform, windowsLockScreen: ready,
+      startInput: () => { throw new Error('DESKTOP_INPUT_UNAVAILABLE'); } });
+    const result = await h.route('phone', start) as { lease: string; controlling: boolean };
+    expect(result.controlling).toBe(false);
+    await expect(h.route('phone', { op: 'frame', lease: result.lease })).resolves.toEqual({ jpeg: null });
+    expect(h.requestDesktop).not.toHaveBeenCalled();
+    await h.route('phone', { op: 'stop', lease: result.lease });
+  });
+});
 
 describe('standby remote desktop routing', () => {
   it('merges handoffWindow and liveScreens only on enabled v1 capabilities', () => {

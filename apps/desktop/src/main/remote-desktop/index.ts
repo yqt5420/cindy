@@ -1863,6 +1863,10 @@ const standbyRemoteDesktopRouter = createStandbyRemoteDesktopRouter({
     );
   },
   getStandbyService: () => getActiveRemoteDaemonBridge(),
+  windowsLockScreen: async () => {
+    if (await readWindowsLockStateSafely() !== 'locked') return 'inactive';
+    return (await readWindowsDesktopSupport()) === 'ready' ? 'ready' : 'required';
+  },
   hasEmbeddedState: () => Boolean(remoteDesktop.state),
   embeddedPeer: () => remoteDesktop.state?.peer ?? null,
   hasEmbeddedLease: (lease) => Boolean(remoteDesktop.state) && remoteDesktop.hasLease(lease),

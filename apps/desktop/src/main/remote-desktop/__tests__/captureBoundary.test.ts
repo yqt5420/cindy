@@ -823,6 +823,41 @@ it('reports standby daemon permissions as granted on macOS without falling back 
   });
 });
 
+it('uses the current Windows process lock grant for a locked standby desktop only', async () => {
+  vi.stubGlobal('process', { ...process, platform: 'win32' });
+  const settings = await import('../../device-link/settings-store.desktop');
+  vi.spyOn(settings, 'readDeviceLinkSettings').mockReturnValue({
+    remoteDesktopEnabled: true,
+    remoteControlEnabled: true,
+    revokedControllers: [],
+    keepAwake: false,
+    disabledControlDeviceIds: [],
+    lastKnownDeviceNames: {},
+  });
+  const requestDesktop = vi.fn().mockResolvedValue({ version: 1, enabled: true, displays: [{ id: 'win:1' }] });
+  h.daemonBridge.mockReturnValue({
+    isDesktopStandby: true, currentRemoteDesktop: null, requestDesktop,
+    desktopPermissions: async () => ({ capture: true, control: true }),
+  });
+  h.controllerState = null;
+  try {
+    h.lockState.mockResolvedValue('locked');
+    h.controllerRequest.mockResolvedValueOnce({ version: 1, enabled: true, displays: [{ id: '1' }] });
+    await expect(requestRemoteDesktop('phone', { op: 'capabilities' })).resolves.toMatchObject({ displays: [{ id: '1' }] });
+    const start = { op: 'start', displayId: '1' };
+    h.windowsSupport.mockResolvedValueOnce('missing');
+    await expect(requestRemoteDesktop('phone', start)).rejects.toThrow('DESKTOP_LOCK_SCREEN_SERVICE_REQUIRED');
+    h.controllerRequest.mockResolvedValueOnce({ lease: 'locked-embedded' });
+    await expect(requestRemoteDesktop('phone', start)).resolves.toEqual({ lease: 'locked-embedded' });
+    expect(requestDesktop).not.toHaveBeenCalled();
+    h.lockState.mockResolvedValue('unlocked');
+    await expect(requestRemoteDesktop('phone', { op: 'capabilities' })).resolves.toMatchObject({ displays: [{ id: 'win:1' }] });
+    expect(requestDesktop).toHaveBeenCalledOnce();
+  } finally {
+    h.daemonBridge.mockReset();
+  }
+});
+
 it('keeps Input Handoff, live screens, permissions, and merged capabilities available when standby daemon is ready', async () => {
   vi.stubGlobal('process', { ...process, platform: 'darwin' });
   const settings = await import('../../device-link/settings-store.desktop');

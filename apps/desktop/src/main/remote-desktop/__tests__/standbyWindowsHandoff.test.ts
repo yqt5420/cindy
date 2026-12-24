@@ -27,6 +27,7 @@ function windowsRouter(busy = false) {
   };
   const router = createStandbyRemoteDesktopRouter({
     platform: () => 'win32',
+    windowsLockScreen: async () => 'inactive',
     isAuthorized: (peer) => peer === 'viewer',
     getStandbyService: () => service,
     hasEmbeddedState: () => false,

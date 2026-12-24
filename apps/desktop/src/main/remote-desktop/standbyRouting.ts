@@ -35,6 +35,7 @@ export interface StandbyRemoteDesktopService {
 
 export interface StandbyRemoteDesktopRouterDeps {
   platform: () => NodeJS.Platform;
+  windowsLockScreen: () => Promise<'inactive' | 'ready' | 'required'>;
   isAuthorized: (peer: string) => boolean;
   getStandbyService: () => StandbyRemoteDesktopService | null;
   hasEmbeddedState: () => boolean;
@@ -128,6 +129,7 @@ export function createStandbyRemoteDesktopRouter(deps: StandbyRemoteDesktopRoute
   const inactiveDaemonLeases = new Set<string>();
   const protectedPeers = new Set<string>();
   const displacedPeers = new Set<string>();
+  const lockedDesktopPeers = new Set<string>();
   const activeStarts = new Set<StartToken>();
   let embeddedSessionKind: 'desktop' | 'handoff' | 'screen' | null = null;
   let pendingDaemonSession: {
@@ -353,6 +355,23 @@ export function createStandbyRemoteDesktopRouter(deps: StandbyRemoteDesktopRoute
     return live;
   }
 
+  async function useLockedDesktop(
+    service: StandbyRemoteDesktopService,
+    peer: string,
+    token?: StartToken,
+  ): Promise<boolean> {
+    if (!deps.isAuthorized(peer) || deps.hasEmbeddedState()) return false;
+    if (!token && await resolveActiveDaemonSession(service)) return false;
+    const state = await deps.windowsLockScreen();
+    if (token) assertStartCurrent(token);
+    else if (!deps.isAuthorized(peer)) throw new Error('DESKTOP_DISABLED');
+    if (service !== deps.getStandbyService() || !service.isDesktopStandby ||
+        deps.hasEmbeddedState() || activeDaemonSession(service) || pendingDaemonSession)
+      throw new Error('DESKTOP_BUSY');
+    if (state === 'required' && token) throw new Error('DESKTOP_LOCK_SCREEN_SERVICE_REQUIRED');
+    return state !== 'inactive';
+  }
+
   async function standbyPermissionsReady(service: StandbyRemoteDesktopService): Promise<boolean> {
     if (activeDaemonSession(service) !== null) return true;
     const access = await service.desktopPermissions().catch(() => null);
@@ -465,6 +484,7 @@ export function createStandbyRemoteDesktopRouter(deps: StandbyRemoteDesktopRoute
       recordPendingDaemonLease(service, peer, lease, priorLeases, preserveSamePeer);
     }
     if (!isResume) displacedPeers.delete(peer);
+    if (lease) lockedDesktopPeers.delete(peer);
     if (lease && token.protectedDisplay === undefined) protectedPeers.delete(peer);
     return result;
   }
@@ -652,6 +672,9 @@ export function createStandbyRemoteDesktopRouter(deps: StandbyRemoteDesktopRoute
         deps.hasEmbeddedState() &&
         embeddedSessionKind !== 'handoff' &&
         embeddedSessionKind !== 'screen';
+      if (deps.platform() === 'win32' && service?.isDesktopStandby && !embeddedBlocksDaemon &&
+          (await useLockedDesktop(service, peer)))
+        return deps.requestEmbedded(peer, value, source);
       if (service?.isDesktopStandby && !embeddedBlocksDaemon && (await standbyPermissionsReady(service))) {
         const caps = await service.requestDesktop(peer, value);
         const merged = mergeStandbyCapabilities(caps, deps.platform());
@@ -749,6 +772,16 @@ export function createStandbyRemoteDesktopRouter(deps: StandbyRemoteDesktopRoute
             }
             const activeBefore = await resolveActiveDaemonSession(service);
             assertStartCurrent(token);
+            if (!activeBefore && deps.platform() === 'win32') {
+              const locked = await useLockedDesktop(service, peer, token);
+              assertStartCurrent(token);
+              if (isResume && locked !== lockedDesktopPeers.has(peer)) throw new Error('DESKTOP_STOPPED');
+              if (locked) {
+                const result = await startEmbedded(token, peer, value, source, 'desktop', isResume);
+                if (readLeaseId(result)) rememberBounded(lockedDesktopPeers, peer);
+                return result;
+              }
+            }
             if (activeBefore || (await standbyPermissionsReady(service))) {
               assertStartCurrent(token);
               if (token.protectedDisplay !== undefined) {
