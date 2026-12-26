@@ -1973,63 +1973,7 @@ test('Android Dec 12-16 parity: manual mark-as-unread, companion pin, glance col
   assert.equal(ws.roomSlowmodeRemainingMs(), 12000);
 });
 
-test('chat snow scene & winter cat: seasonality, flake physics, cat geometry, assets, locales & screen wiring', async () => {
-  const snow = await import('../entry/src/main/ets/services/chatSnow.js');
-  assert.equal(snow.isSnowSeason(new Date(2026, 10, 30, 23, 59, 59)), false);
-  assert.equal(snow.isSnowSeason(new Date(2026, 11, 1, 0, 0, 0)), true);
-  assert.equal(snow.isSnowSeason(new Date(2026, 11, 31, 23, 59, 59)), true);
-  assert.equal(snow.isSnowSeason(new Date(2027, 0, 1, 0, 0, 0)), false);
-  assert.equal(snow.msUntilNextLocalMidnight(new Date(2026, 10, 30, 23, 59, 58)), 2000);
-
-  assert.equal(snow.parseChatSnowPreference(null), true);
-  assert.equal(snow.parseChatSnowPreference(undefined), true);
-  assert.equal(snow.parseChatSnowPreference('true'), true);
-  assert.equal(snow.parseChatSnowPreference('false'), false);
-  assert.equal(snow.parseChatSnowPreference(false), false);
-  assert.equal(snow.isChatSnowActive(true, new Date(2026, 11, 16)), true);
-  assert.equal(snow.isChatSnowActive(false, new Date(2026, 11, 16)), false);
-  assert.equal(snow.isChatSnowActive(true, new Date(2026, 5, 16)), false);
-
-  const fieldFlakes = snow.createSnowFlakes('field', 390, 844, false);
-  assert.equal(fieldFlakes.length, Math.round((390 * 844) / 11000));
-  assert.equal(snow.createSnowFlakes('field', 390, 844, true).length, Math.floor(fieldFlakes.length / 2));
-  assert.equal(snow.createSnowFlakes('rim', 400, 100).length, 3);
-  assert.equal(snow.createSnowFlakes('rim', 360, 100).length, 2);
-  assert.equal(snow.createSnowFlakes('button', 44, 100).length, 1);
-
-  const lightSample = snow.sampleSnowFlake(fieldFlakes[0], 1.25, false);
-  const darkSample = snow.sampleSnowFlake(fieldFlakes[0], 1.25, true);
-  assert.ok(Number.isFinite(lightSample.x) && Number.isFinite(lightSample.y));
-  assert.ok(darkSample.opacity >= lightSample.opacity);
-
-  const centerFace = snow.winterCatFacePoint(snow.WINTER_CAT_WIDTH * 0.42, snow.WINTER_CAT_HEIGHT * 0.35, 0);
-  assert.equal(snow.hitsWinterCatFace(centerFace.x, centerFace.y), true);
-  assert.equal(snow.hitsWinterCatFace(0, 120), false);
-  assert.equal(snow.hitsWinterCatChest(snow.WINTER_CAT_WIDTH * 0.48, snow.WINTER_CAT_HEIGHT * 0.6), true);
-  const gaze = snow.computeWinterCatGaze(120, 40);
-  assert.ok(gaze.x > 0 && gaze.y > 0 && gaze.turn > 0);
-
-  const mediaDir = new URL('../entry/src/main/resources/base/media/', import.meta.url);
-  assert.ok(readFileSync(new URL('chat_snow_rim.png', mediaDir)).length > 1000);
-  assert.ok(readFileSync(new URL('chat_snow_button.png', mediaDir)).length > 1000);
-
-  const resDir = new URL('../entry/src/main/resources/', import.meta.url);
-  for (const loc of ['base', 'de', 'en_US', 'es', 'fr', 'ja', 'ko', 'lzh', 'pt_BR', 'pt_PT', 'zh_TW']) {
-    const strings = JSON.parse(readFileSync(new URL(`${loc}/element/string.json`, resDir), 'utf8')).string;
-    for (const key of ['settings_chat_snow', 'settings_chat_snow_save_failed', 'winter_cat_label']) {
-      assert.ok(strings.some(entry => entry.name === key && entry.value), `Missing ${loc}/${key}`);
-    }
-  }
-
-  const indexSrc = readFileSync(new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8');
-  const roomSrc = readFileSync(new URL('../entry/src/main/ets/pages/RoomConversation.ets', import.meta.url), 'utf8');
-  const settingsSrc = readFileSync(new URL('../entry/src/main/ets/pages/SettingsPage.ets', import.meta.url), 'utf8');
-  assert.ok(indexSrc.includes('ChatSnowfall') && indexSrc.includes('ChatSnowcap') && indexSrc.includes('ChatWinterCat'));
-  assert.ok(roomSrc.includes('ChatSnowfall') && roomSrc.includes('ChatSnowcap'));
-  assert.ok(settingsSrc.includes('settings-chat-snow-switch'));
-});
-
-test('CN v0.2.27 parity: snow reduced-motion/visibility gates, clearBoundary createdAt fix, queue per-item hold, async single-select supplement, mention tones, inbox working summary, usage Other details, and shared-task owner badge', async t => {
+test('CN v0.2.27 parity: clearBoundary createdAt fix, queue per-item hold, async single-select supplement, mention tones, inbox working summary, usage Other details, and shared-task owner badge', async t => {
   const {
     Companions, questionField, questionAnswer, presentCards,
     queueProjection, TaskInputActions, roomMessageBlocks,
@@ -2038,17 +1982,11 @@ test('CN v0.2.27 parity: snow reduced-motion/visibility gates, clearBoundary cre
 
   // 1. Codex P1 & P2 gates + #20957 clickable queued links + #21059 shared-task owner badge
   const motionSrc = readFileSync(new URL('../entry/src/main/ets/pages/Motion.ets', import.meta.url), 'utf8');
-  const snowSrc = readFileSync(new URL('../entry/src/main/ets/pages/ChatSnow.ets', import.meta.url), 'utf8');
-  const catSrc = readFileSync(new URL('../entry/src/main/ets/pages/ChatWinterCat.ets', import.meta.url), 'utf8');
   const roomSrc = readFileSync(new URL('../entry/src/main/ets/pages/RoomConversation.ets', import.meta.url), 'utf8');
   const indexSrc = readFileSync(new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8');
   const bubbleSrc = readFileSync(new URL('../entry/src/main/ets/pages/QueuedMessageBubble.ets', import.meta.url), 'utf8');
   const historySrc = readFileSync(new URL('../entry/src/main/ets/pages/TaskQuestionHistory.ets', import.meta.url), 'utf8');
   assert.ok(motionSrc.includes("AppStorage.setOrCreate('reducedMotion'"));
-  assert.ok(snowSrc.includes("@StorageProp('reducedMotion')") && snowSrc.includes('isMotionReduced()'));
-  assert.ok(catSrc.includes("@StorageProp('reducedMotion')") && catSrc.includes('isMotionReduced()'));
-  assert.ok(roomSrc.includes('@Prop destinationVisible: boolean = true') && roomSrc.includes('this.active && this.destinationVisible'));
-  assert.ok(indexSrc.includes('destinationVisible:') && indexSrc.includes('!this.selectedFile'));
   assert.ok(bubbleSrc.includes('ClickableMessageText') && bubbleSrc.includes('queue_pause_send') && bubbleSrc.includes('queue_resume_send'));
   assert.ok(historySrc.includes('@Prop isSharedTask: boolean = false') && historySrc.includes('showResponder()'));
 

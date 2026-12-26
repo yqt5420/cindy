@@ -157,7 +157,13 @@ function createStandbyHarness(options: CaptureHooks & {
   handoffAlive?: boolean;
   daemonActive?: { lease: string; peer: string } | null;
   daemonCaps?: RemoteDesktopCapabilities;
-  daemonPermissions?: { capture: boolean; control: boolean };
+  daemonPermissions?: {
+    capture: boolean;
+    control: boolean;
+    lockState?: 'locked' | 'unlocked' | 'unavailable';
+    lockScreenServiceReady?: boolean;
+  };
+  lockState?: 'locked' | 'unlocked' | 'unavailable';
   standbyConnected?: boolean;
   windowsLockScreen?: () => Promise<'inactive' | 'ready' | 'required'>;
 } = {}) {
@@ -218,6 +224,7 @@ function createStandbyHarness(options: CaptureHooks & {
   const router = createStandbyRemoteDesktopRouter({
     platform: () => platform,
     windowsLockScreen: options.windowsLockScreen ?? (async () => 'inactive' as const),
+    ...(options.lockState ? { readLockState: async () => options.lockState! } : {}),
     isAuthorized: (peer) => !revokedPeers.has(peer),
     getStandbyService: () => service,
     hasEmbeddedState: () => Boolean(embedded.controller.state),
@@ -414,6 +421,35 @@ describe('Windows locked desktop with a standby service', () => {
 });
 
 describe('standby remote desktop routing', () => {
+  it('routes a locked Windows desktop to the embedded controller instead of standby', async () => {
+    const h = createStandbyHarness({ platform: 'win32', lockState: 'locked' });
+    await h.route('phone', { op: 'capabilities' }, 'relay');
+    expect(h.requestDesktop).not.toHaveBeenCalled();
+    const lease = (await h.route('phone', { op: 'start', displayId: '1' }, 'relay')) as {
+      lease: string;
+    };
+    expect(h.embedded.controller.hasLease(lease.lease)).toBe(true);
+    expect(h.requestDesktop).not.toHaveBeenCalled();
+
+    const unlocked = createStandbyHarness({ platform: 'win32', lockState: 'unlocked' });
+    await expect(
+      unlocked.route('phone', { op: 'start', displayId: '1' }, 'relay'),
+    ).resolves.toMatchObject({ lease: 'daemon-lease-1' });
+    expect(unlocked.embedded.controller.state).toBeNull();
+  });
+
+  it('routes a locked Windows desktop to embedded when standby permissions report locked', async () => {
+    const h = createStandbyHarness({
+      platform: 'win32',
+      daemonPermissions: { capture: true, control: true, lockState: 'locked' },
+    });
+    const lease = (await h.route('phone', { op: 'start', displayId: '1' }, 'relay')) as {
+      lease: string;
+    };
+    expect(h.embedded.controller.hasLease(lease.lease)).toBe(true);
+    expect(h.requestDesktop).not.toHaveBeenCalled();
+  });
+
   it('merges handoffWindow and liveScreens only on enabled v1 capabilities', () => {
     expect(mergeStandbyCapabilities(createDaemonCaps({ platform: 'darwin' }), 'darwin')).toMatchObject({
       handoffWindow: true,

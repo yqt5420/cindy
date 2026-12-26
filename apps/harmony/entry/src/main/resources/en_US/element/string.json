@@ -4567,18 +4567,6 @@
     {
       "name": "queue_cancel_edit_lock",
       "value": "Cancel edit"
-    },
-    {
-      "name": "settings_chat_snow",
-      "value": "Snow in chats"
-    },
-    {
-      "name": "settings_chat_snow_save_failed",
-      "value": "Couldn’t save the snow setting. Try again."
-    },
-    {
-      "name": "winter_cat_label",
-      "value": "Black cat"
     }
   ]
 }

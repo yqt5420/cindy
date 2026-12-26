@@ -66,8 +66,6 @@ import { HistoryMessage, InteractionPanel, TaskErrorCard, WorkElapsed } from './
 import { TaskQuestionForm } from './TaskQuestionForm';
 import { COMPOSER_BORDER_WIDTH, COMPOSER_BUTTON_SIZE, COMPOSER_TRAILING_INSET, ComposerButton, ComposerModelButton, permissionIcon, permissionLabel } from './ComposerControls';
 import { ChatLoadingSkeleton, DisclosureChevron, JUMP_SIZE, JumpToBottomButton, ChoiceRow, DirectoryRow, IconAction, PillAction, OptionRow } from './Controls';
-import { ChatSnowcap, ChatSnowfall } from './ChatSnow';
-import { ChatWinterCat } from './ChatWinterCat';
 import { animateMotion, disclosureTransition, EASE_MOVE, EASE_OUT, floatingButtonTransition, hapticLight, hapticTick, HIGH_REFRESH_RATE, isMotionReduced, MOTION_BASE_MS, MOTION_DISCLOSURE_MS, MOTION_FAST_MS, motionParam, refreshMotionReduced, topBarTransition } from './Motion';
 import { AutomationGroup, Row as Item, RowTag, FollowUpAnswer, PreferenceOption, Workspace, Companion, CreationHost, ViewState, PendingUpload, Attachment, MediaInfo, Card, FolderList, SendingRow, MemoryReceiptItem, HiddenGroupItem } from '../services/workspace';
 
@@ -193,13 +191,6 @@ struct Index {
   @State private archiveUndoId: string = '';
   @State private archiveUndoTitle: string = '';
   private archiveUndoTimer: number = 0;
-  @StorageProp('chatSnowEnabled') private chatSnowEnabled: boolean = true;
-  @StorageProp('chatSnowSeason') private chatSnowSeason: boolean = false;
-  @State private winterCatTypingPulse: number = 0;
-  @State private winterCatTypingRatio: number = 0.5;
-  @State private winterCatBrushPulse: number = 0;
-  @State private snowRimOpacity: number = 1;
-  private snowRimResetTimer: number = -1;
   @State @Watch('scheduleRoutes') groupProfileKey: string = '';
   private paths: NavPathStack = new NavPathStack();
   private routesScheduled: boolean = false;
@@ -1538,24 +1529,6 @@ struct Index {
     }
   }
 
-  private isSnowActive(): boolean {
-    return this.chatSnowEnabled && this.chatSnowSeason;
-  }
-
-  private brushComposerSnow(): void {
-    clearTimeout(this.snowRimResetTimer);
-    this.winterCatBrushPulse++;
-    this.getUIContext().animateTo({ duration: 140 }, () => {
-      this.snowRimOpacity = 0;
-    });
-    this.snowRimResetTimer = setTimeout(() => {
-      this.snowRimResetTimer = -1;
-      this.getUIContext().animateTo({ duration: 950 }, () => {
-        this.snowRimOpacity = 1;
-      });
-    }, 2000);
-  }
-
   @Builder
   composer() {
     Stack({ alignContent: Alignment.Top }) {
@@ -1680,10 +1653,6 @@ struct Index {
               if (this.view.voice) return;
               this.composing = !!preview?.value;
               if (!this.composing) {
-                if (value !== this.view.draft && value.length > 0 && this.isSnowActive() && !this.creating) {
-                  this.winterCatTypingRatio = Math.max(0.1, Math.min(0.9, (value.length % 28) / 28));
-                  this.winterCatTypingPulse++;
-                }
                 this.workspace.editDraft(value);
                 this.lookupPalette(value);
               }
@@ -1729,44 +1698,6 @@ struct Index {
       .borderRadius(this.expanded() ? 22 : 28)
       .shadow({ radius: 14, color: $r('app.color.glass_shadow'), offsetY: 4 })
       .animation(motionParam(MOTION_FAST_MS, EASE_MOVE))
-      ChatSnowcap({ active: this.pageVisible && !this.panel && !this.selectedFile && (!!this.view.task || this.creating), rimOpacity: this.snowRimOpacity })
-        .hitTestBehavior(HitTestMode.None)
-      if (this.isSnowActive() && !this.creating && this.pageVisible && !this.panel && !this.selectedFile) {
-        Row() {
-          Blank()
-            .layoutWeight(1)
-            .height(14)
-            .gesture(
-              PanGesture({ direction: PanDirection.Horizontal, distance: 14 })
-                .onActionUpdate((e: GestureEvent) => {
-                  this.snowRimOpacity = Math.max(0, 1 - Math.max(0, Math.abs(e.offsetX) - 17) / 48);
-                })
-                .onActionEnd(() => { this.brushComposerSnow(); })
-                .onActionCancel(() => {
-                  this.getUIContext().animateTo({ duration: 220 }, () => { this.snowRimOpacity = 1; });
-                })
-            )
-          Blank().width(56).height(14).hitTestBehavior(HitTestMode.None)
-          Blank()
-            .layoutWeight(1)
-            .height(14)
-            .gesture(
-              PanGesture({ direction: PanDirection.Horizontal, distance: 14 })
-                .onActionUpdate((e: GestureEvent) => {
-                  this.snowRimOpacity = Math.max(0, 1 - Math.max(0, Math.abs(e.offsetX) - 17) / 48);
-                })
-                .onActionEnd(() => { this.brushComposerSnow(); })
-                .onActionCancel(() => {
-                  this.getUIContext().animateTo({ duration: 220 }, () => { this.snowRimOpacity = 1; });
-                })
-            )
-        }
-          .width('100%')
-          .height(14)
-          .padding({ left: 16, right: 16 })
-          .position({ x: 0, y: -12 })
-          .hitTestBehavior(HitTestMode.Transparent)
-      }
     }.width('100%')
   }
 
@@ -2549,8 +2480,6 @@ struct Index {
   @Builder
   taskContent() {
     Stack({ alignContent: Alignment.Bottom }) {
-      ChatSnowfall({ active: this.pageVisible && !this.panel && !this.selectedFile && !!this.view.task && !this.view.shareLabel })
-        .hitTestBehavior(HitTestMode.None)
       this.taskHistory()
       if (this.showHistorySkeleton && this.view.loadingHistory && !this.view.messages.length) {
         ChatLoadingSkeleton()
@@ -2698,15 +2627,6 @@ struct Index {
             }.width('100%').justifyContent(FlexAlign.SpaceBetween)
           } else {
             Column({ space: 0 }) {
-              if (!this.creating && !this.view.cards.length && !this.view.shareLabel) {
-                ChatWinterCat({
-                  active: this.pageVisible && !this.panel && !this.selectedFile && !!this.view.task,
-                  typingPulse: this.winterCatTypingPulse,
-                  typingRatio: this.winterCatTypingRatio,
-                  listening: !!this.view.voice,
-                  brushPulse: this.winterCatBrushPulse,
-                })
-              }
               this.composer()
             }.width('100%')
           }
@@ -2763,8 +2683,6 @@ struct Index {
     clearTimeout(this.questionHitTimer);
     clearTimeout(this.skeletonTimer);
     this.skeletonTimer = -1;
-    clearTimeout(this.snowRimResetTimer);
-    this.snowRimResetTimer = -1;
     this.dismissPalette();
     if (this.environmentListener !== undefined) {
       this.getUIContext().getHostContext()?.getApplicationContext().off('environment', this.environmentListener);
@@ -5266,8 +5184,6 @@ struct Index {
   @Builder
   newForm() {
     Stack() {
-      ChatSnowfall({ active: this.pageVisible && !this.panel && !this.selectedFile && this.creating })
-        .hitTestBehavior(HitTestMode.None)
       Column({ space: 6 }) {
         Blank().layoutWeight(1)
         OptionRow({ label: $r('app.string.computer'), value: this.hostName(this.view.device) || $r('app.string.select_host'), action: () => { this.panel = 'new-host'; }, control: 'new-task-host' })
@@ -5294,7 +5210,7 @@ struct Index {
         }
         Column() {
           this.composer()
-        }.width('100%').margin({ top: this.isSnowActive() ? 10 : 0 })
+        }.width('100%')
       }.width('100%').height('100%').padding({ left: 16, right: 16 })
     }.width('100%').layoutWeight(1)
   }
@@ -5604,7 +5520,6 @@ struct Index {
           more: this.view.cloudOlder || false, loading: this.view.cloudLoading || false, failed: this.view.cloudError || false,
           move: this.view.homeMove || '', target: this.view.homeTarget || '', homeName: this.hostName((this.view.cloudCompanion || this.activeCloudCompanion)!.host),
           connected: !(this.view.cloudCompanion || this.activeCloudCompanion)!.host || !this.hostOffline((this.view.cloudCompanion || this.activeCloudCompanion)!.host),
-          destinationVisible: this.pageVisible && !this.panel && !this.selectedFile && !!this.view.cloudCompanion && !(this.view.cloudCompanion.group && this.groupProfileKey === this.view.cloudCompanion.key),
           sizes: this.attachmentSizes, preview: (row: Item, file: MediaInfo, thumbnail: string) => this.openMessagePreview(row, file, thumbnail),
           openLink: (url: string) => this.run(() => this.openPolicy(url)) })
       }, (key: string) => key)

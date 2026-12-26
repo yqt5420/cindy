@@ -29,11 +29,13 @@ import {
 import { captureMediaUserTurn, refreshMediaUserTurnCost } from '../../../desktop/src/main/usage/mediaTurnCost.js';
 import { broadcastSessionSpend } from '../../../desktop/src/main/sessionSpendBroadcasterCore.js';
 import { broadcastTurnCostPayload } from '../../../desktop/src/main/turnCostBroadcasterCore.js';
+import { rebroadcastTodaySpend } from '../../../desktop/src/main/usageBroadcasterCore.js';
 import { getUserDataDir } from '../../../desktop/src/main/userDataPath.js';
 import type { MoneyCurrency } from '../../../desktop/src/shared/regionalMoney.js';
 import { hostBlobStore, hostMediaIngest } from '../media-store.js';
 import { hostOutbound } from '../outbound.mjs';
 import { notifyHostScheduleChanged } from './schedule-changed.js';
+import { createHostSvgPreviewRenderer } from './svg-preview.js';
 import { createHostImageMediaGate, type HostImageMediaGate } from './wave4/hostImageMediaCore.js';
 
 export interface HostMediaInvocationPorts {
@@ -91,7 +93,7 @@ function createHostMediaBilling(ports: HostMediaInvocationPorts): HostMediaBilli
       assertWritable?.();
       return write();
     },
-    rebroadcastTodaySpend: () => {},
+    rebroadcastTodaySpend: scope => rebroadcastTodaySpend(scope),
     sessionTurn: {
       captureMediaUserTurn: (db, sessionId) => captureMediaUserTurn(db, sessionId),
       refreshMediaUserTurnCost: (db, sessionId, clientId, preSend) => refreshMediaUserTurnCost(db, sessionId, clientId, preSend),
@@ -147,6 +149,7 @@ export function installHostMediaInvocationRuntime(ports: HostMediaInvocationPort
     imageCache: { resolveSafe: () => unsupported('Host image generation does not read cached local images') },
     videoCache: { resolveSafe: createReservedMediaResolver('xdt-video', reservedVideoHosts(() => getUserDataDir()), RESERVED_VIDEO_MIME_BY_EXT) },
     ingestMedia: (...args) => hostMediaIngest.ingestMedia(...args),
+    renderSvgPreview: createHostSvgPreviewRenderer(),
     downloadMediaResult: input => downloadMediaResultWith(hostOutbound.guardedOutboundFetch, input),
     videoTaskContent: createVideoTaskContent((url, init) => hostOutbound.outboundFetch(url, init)),
     prepareGatewayMediaBilling: input => billing(input),

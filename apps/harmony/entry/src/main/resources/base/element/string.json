@@ -4567,18 +4567,6 @@
     {
       "name": "queue_cancel_edit_lock",
       "value": "取消编辑"
-    },
-    {
-      "name": "settings_chat_snow",
-      "value": "对话飘雪"
-    },
-    {
-      "name": "settings_chat_snow_save_failed",
-      "value": "未能保存对话飘雪设置，请稍后重试。"
-    },
-    {
-      "name": "winter_cat_label",
-      "value": "黑猫"
     }
   ]
 }

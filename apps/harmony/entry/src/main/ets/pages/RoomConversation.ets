@@ -1,7 +1,6 @@
 import { CompanionMessageActions } from './CompanionMessageActions';
 import { CompanionAvatar, companionPortraitKey } from './CompanionAvatar';
 import { ChatLoadingSkeleton, JumpToBottomButton, IconAction, PillAction } from './Controls';
-import { ChatSnowcap, ChatSnowfall } from './ChatSnow';
 import { AfterEditorLayout } from './AfterEditorLayout';
 import { RoomMentionIdentity, roomMentionIdentity, roomMessageBlocks } from '../services/roomMessageText';
 import { RoomMentionPicker, RoomMentionOption } from '../services/roomMentions';
@@ -36,7 +35,6 @@ export struct RoomConversation {
   @Prop target: string = '';
   @Prop homeName: string = '';
   @Prop connected: boolean = true;
-  @Prop destinationVisible: boolean = true;
   sizes?: AttachmentSizes;
   preview: (row: Item, file: MediaInfo, thumbnail: string) => void = () => {};
   openLink: (url: string) => void = () => {};
@@ -683,15 +681,11 @@ export struct RoomConversation {
           .borderWidth(0.75)
           .borderColor($r('app.color.glass_rim'))
           .shadow({ radius: 14, color: $r('app.color.glass_shadow'), offsetY: 4 })
-        ChatSnowcap({ active: this.active && this.destinationVisible })
-          .hitTestBehavior(HitTestMode.None)
       }.width('100%')
     }.enabled(!this.busy).padding({ left: 14, right: 14, bottom: 6 }).width('100%')
   }
   build() {
     Stack() {
-      ChatSnowfall({ active: this.active && this.destinationVisible })
-        .hitTestBehavior(HitTestMode.None)
       Column({ space: 4 }) {
       if (!this.buddy.group) {
         Row({ space: 6 }) {

@@ -19,6 +19,8 @@ const ENDED_LEASE_ERRORS = new Set([
   'DESKTOP_IDLE_TIMEOUT',
 ]);
 
+export type StandbyDesktopLockState = 'locked' | 'unlocked' | 'unavailable';
+
 export interface StandbyRemoteDesktopService {
   readonly isDesktopStandby: boolean;
   readonly currentRemoteDesktop?: {
@@ -28,7 +30,12 @@ export interface StandbyRemoteDesktopService {
     controlling?: boolean;
     displayId?: string;
   } | null;
-  desktopPermissions(): Promise<{ capture: boolean; control: boolean }>;
+  desktopPermissions(): Promise<{
+    capture: boolean;
+    control: boolean;
+    lockState?: StandbyDesktopLockState;
+    lockScreenServiceReady?: boolean;
+  }>;
   requestDesktop(peer: string, request: unknown): Promise<unknown>;
   fetchStatus?(): Promise<{ activeRemoteDesktop?: { lease: string; peer: string; leases?: string[] } | null }>;
 }
@@ -36,6 +43,8 @@ export interface StandbyRemoteDesktopService {
 export interface StandbyRemoteDesktopRouterDeps {
   platform: () => NodeJS.Platform;
   windowsLockScreen: () => Promise<'inactive' | 'ready' | 'required'>;
+  readLockState?: () => Promise<StandbyDesktopLockState>;
+  readDesktopLockState?: () => Promise<StandbyDesktopLockState>;
   isAuthorized: (peer: string) => boolean;
   getStandbyService: () => StandbyRemoteDesktopService | null;
   hasEmbeddedState: () => boolean;
@@ -372,10 +381,24 @@ export function createStandbyRemoteDesktopRouter(deps: StandbyRemoteDesktopRoute
     return state !== 'inactive';
   }
 
+  async function windowsDesktopLocked(
+    access?: { lockState?: StandbyDesktopLockState } | null,
+  ): Promise<boolean> {
+    if (deps.platform() !== 'win32') return false;
+    const readLockState = deps.readLockState ?? deps.readDesktopLockState;
+    if (readLockState) {
+      const state = await readLockState().catch(() => 'unavailable' as const);
+      if (state === 'locked') return true;
+      if (state === 'unlocked') return false;
+    }
+    return access?.lockState === 'locked';
+  }
+
   async function standbyPermissionsReady(service: StandbyRemoteDesktopService): Promise<boolean> {
     if (activeDaemonSession(service) !== null) return true;
     const access = await service.desktopPermissions().catch(() => null);
-    return Boolean(access?.capture && access.control);
+    if (!access?.capture || !access.control) return false;
+    return !(await windowsDesktopLocked(access));
   }
 
   async function stopDaemonForTakeover(
